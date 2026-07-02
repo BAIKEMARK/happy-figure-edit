@@ -437,6 +437,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
 
 
 def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Path:
+    ensure_asset_review_gate_complete(run_dir)
     pptx_path = ensure_final_pptx(run_dir)
     figma_paths = ensure_figma_delivery(run_dir)
     refresh_packaged_run_status(run_dir, pptx_path)
@@ -490,6 +491,26 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     if missing_refs:
         raise ValueError(f"delivery report has missing relative refs: {missing_refs}")
     return manifest_path
+
+
+def ensure_asset_review_gate_complete(run_dir: Path) -> None:
+    review_path = run_dir / "asset_ai_review.json"
+    if not review_path.is_file():
+        raise ValueError(
+            "package-run requires completed asset-ai-review first. Run "
+            "`asset-ai-review --prepare`, review the contact sheet, then run "
+            "`asset-ai-review --decisions ...` before packaging."
+        )
+    quality_path = run_dir / "quality_report.json"
+    if not quality_path.is_file():
+        raise ValueError("package-run requires quality_report.json from apply-response before packaging.")
+    quality = read_json(quality_path)
+    summary = quality.get("asset_ai_review_summary") if isinstance(quality, dict) else None
+    if not isinstance(summary, dict) or summary.get("status") != "reviewed":
+        raise ValueError("package-run requires asset-ai-review decisions to be applied to quality_report.json.")
+    action_required = quality.get("asset_action_required")
+    if isinstance(action_required, list) and action_required:
+        raise ValueError("package-run blocked: asset_action_required is not empty. Fix those crops before packaging.")
 
 
 def ensure_figma_delivery(run_dir: Path) -> dict[str, Path]:
@@ -1186,6 +1207,7 @@ def read_text_if_exists(path: Path, fallback: str) -> str:
 
 
 def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
+    remove_legacy_region_review_tiles(out_dir)
     path = out_dir / "quality_report.json"
     canvas = analysis.get("canvas") if isinstance(analysis.get("canvas"), dict) else {}
     width = canvas.get("width")
@@ -1257,6 +1279,12 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
     write_json(path, payload)
     write_quality_summary(out_dir, payload)
     return path
+
+
+def remove_legacy_region_review_tiles(out_dir: Path) -> None:
+    legacy = out_dir / "review_tiles"
+    if legacy.is_dir():
+        shutil.rmtree(legacy)
 
 
 def compute_pixel_diff(

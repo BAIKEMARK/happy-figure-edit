@@ -176,6 +176,23 @@ class SkillExpertRunnerTest(unittest.TestCase):
             )
             self.assertFalse((out_dir / "output.pptx").exists())
             self.assertFalse((out_dir / "output.trace.json").exists())
+            blocked = subprocess.run(
+                [
+                    sys.executable,
+                    str(RUNNER),
+                    "package-run",
+                    "--run-dir",
+                    str(out_dir),
+                    "--out-dir",
+                    str(delivery_dir),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("asset-ai-review", blocked.stderr + blocked.stdout)
+            self.write_asset_review_decisions_for_current_candidates(out_dir)
             subprocess.run(
                 [
                     sys.executable,
@@ -223,6 +240,45 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(manifest["missing_report_refs"], [])
             self.assertNotIn("docs2kg_rebuild.svg", manifest["copied"])
             self.assertNotIn("docs2kg_rebuild.pptx", manifest["copied"])
+
+    def write_asset_review_decisions_for_current_candidates(self, out_dir: Path) -> None:
+        quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+        rows = [row for row in quality.get("asset_integrity_review", [])[:10] if isinstance(row, dict)]
+        decisions = out_dir / "asset_ai_decisions.json"
+        decisions.write_text(
+            json.dumps(
+                {
+                    "source": "unit_test_vlm",
+                    "decisions": [
+                        {
+                            "box_id": row["box_id"],
+                            "verdict": "acceptable_crop",
+                            "action_required": False,
+                            "proposed_fix": "none",
+                            "result": "accepted_no_change",
+                            "reason": "Unit test accepted this top-10 crop after edge review.",
+                        }
+                        for row in rows
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                str(RUNNER),
+                "asset-ai-review",
+                "--run-dir",
+                str(out_dir),
+                "--decisions",
+                str(decisions),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
     def test_package_run_writes_figma_delivery_payload_without_mutating_canonical_svg(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,6 +345,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
             )
+            self.write_asset_review_decisions_for_current_candidates(out_dir)
 
             subprocess.run(
                 [sys.executable, str(RUNNER), "package-run", "--run-dir", str(out_dir), "--out-dir", str(delivery_dir)],
@@ -603,6 +660,56 @@ class SkillExpertRunnerTest(unittest.TestCase):
             report = (out_dir / "report.html").read_text(encoding="utf-8")
             self.assertNotIn("Region Review Tiles", report)
             self.assertNotIn("review_tiles/", report)
+
+    def test_apply_response_removes_legacy_region_review_tiles_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (120, 100), "white").save(image)
+
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image), "--out-dir", str(out_dir)], check=True)
+            legacy = out_dir / "review_tiles"
+            legacy.mkdir()
+            (legacy / "review_01.png").write_bytes(b"legacy")
+
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 100},
+                            "strategy_summary": "Legacy review tile cleanup smoke response.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [10, 10, 40, 20],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                    "confidence": "medium",
+                                    "reason": "Minimal text element.",
+                                    "evidence": ["Synthetic cleanup test."],
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="100" viewBox="0 0 120 100"><rect x="0" y="0" width="120" height="100" fill="white"/></svg>',
+                        "notes": ["cleanup smoke"],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            self.assertFalse(legacy.exists())
 
     def test_quality_report_does_not_let_large_text_component_hide_high_diff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1015,6 +1122,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertTrue((out_dir / quality["pixel_diff"]["diff_png"]).exists())
 
             delivery_dir = Path(tmp) / "delivery"
+            self.write_asset_review_decisions_for_current_candidates(out_dir)
             subprocess.run(
                 [
                     sys.executable,
@@ -1398,6 +1506,13 @@ class SkillExpertRunnerTest(unittest.TestCase):
             "top five `review_tiles/`",
         ]:
             self.assertNotIn(forbidden, skill)
+
+    def test_readme_quick_workflow_requires_asset_review_before_global_diff(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        asset_review_index = readme.index("运行 `asset-ai-review --prepare`")
+        global_diff_index = readme.index("再看 `rendered.png`、`diff.png`")
+        self.assertLess(asset_review_index, global_diff_index)
+        self.assertNotIn("查看 `rendered.png`、`diff.png`、`quality_report.json`，反复修正", readme)
 
     def test_prompts_forbid_svg_redraw_of_recognized_small_icons(self) -> None:
         combined = "\n".join(

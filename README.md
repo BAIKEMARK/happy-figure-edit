@@ -8,7 +8,7 @@
 
 - 把论文图、流程图、系统架构图、AI 生成的信息图转成可继续编辑的 SVG/PPTX。
 - 保留原图布局、文字、箭头、区域框和视觉层级。
-- 对复杂小图标、logo、头像等使用 `crop_nobg` 抠背景，避免错误地简化成线条图。
+- 对复杂小图标、logo、头像等默认使用截图资产，避免错误地简化成线条图。
 - 对照片、截图、热图、纹理、3D 渲染、统计图等密集位图使用 `crop`，保留原始视觉细节。
 
 不适合直接当作通用 OCR、自动排版软件或纯命令行“一键完美重绘”工具。高质量结果依赖 Codex agent 对原图的视觉判断和迭代修正。
@@ -56,8 +56,9 @@ Codex 会按 `SKILL.md` 的流程执行:
 2. 运行脚本生成运行目录、基础证据和保守兜底产物。
 3. 由 agent 目视拆解图中元素，写入 `expert_response.json`。
 4. 用脚本校验 JSON、生成 `output.svg`、裁剪资产和视觉差异报告。
-5. 查看 `rendered.png`、`diff.png`、`quality_report.json`，反复修正坐标、字号、颜色和元素拆分。
-6. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
+5. 运行 `asset-ai-review --prepare`，先看原图和 `asset_review_top10_contact.png`，只修 `asset_action_required`。
+6. Asset Review 通过后，再看 `rendered.png`、`diff.png`、`quality_summary.txt` 做整体视觉确认。
+7. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
 
 ## 手动运行流程
 
@@ -139,16 +140,17 @@ outputs/example_work/expert_response.json
 | 策略 | 用途 |
 | --- | --- |
 | `svg_self_draw` | 文字、标题、框、面板、表格、坐标轴、箭头、简单几何；用 SVG 重绘，保持可编辑 |
-| `crop_nobg` | 图标、logo、徽标、按钮、头像、app/document glyph、复杂小符号等可分离前景；抠背景，bbox 只包对象本身 |
+| `crop_nobg` | 可分离且背景可由 SVG 忠实重绘的前景截图资产；bbox 只包对象本身 |
 | `crop` | 照片、截图、热图、纹理、3D 渲染、统计图等密集位图；整块裁切保背景 |
 
 判定顺序:
 
-1. 能用 SVG 忠实重绘的，优先 `svg_self_draw`。
-2. 重绘会失真但前景可分离的用 `crop_nobg`，bbox 只包对象本身。
-3. 保真优先且背景需要保留的，使用 `crop`。
-4. 不要把这些前景对象简化成可编辑线条，也不要把它们藏在大面板的 `svg_self_draw` 元素里。
-5. 超过画布 75% 面积的区域不要直接当成一个大 `crop`，应该继续拆成更小的元素。
+1. 小图标、logo、pictogram、文档符号、UI glyph、头像、徽章、缩略小图和复杂小图示默认使用截图资产。
+2. 只有能用少量 SVG primitive 忠实重绘的简单圆、矩形、基础多边形或单线符号，才用 `svg_self_draw`。
+3. 禁止把已经识别的小 icon 转成可编辑 SVG 来规避 `crop_nobg` 扩边吃进标签；正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
+4. 重绘会失真但前景可分离的用 `crop_nobg`，保真优先且背景需要保留的用 `crop`。
+5. 图标截图要完整、紧凑、尽量不含标签；标签应拆成独立可编辑文字。
+6. 超过画布 75% 面积的区域不要直接当成一个大 `crop`，应该继续拆成更小的元素。
 
 ## 目录结构
 
