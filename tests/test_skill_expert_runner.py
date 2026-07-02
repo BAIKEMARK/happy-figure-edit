@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from pptx import Presentation
 
 
@@ -534,9 +534,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("Actionable Diff Regions", report)
             self.assertIn("missing_text_or_unmodeled_element", report)
             self.assertTrue((out_dir / "quality_summary.txt").exists())
-            review_tiles = quality["review_tiles"]
-            self.assertTrue(review_tiles)
-            self.assertTrue((out_dir / review_tiles[0]["path"]).exists())
+            self.assertNotIn("review_tiles", quality)
+            self.assertNotIn("Region Review Tiles", report)
 
     def test_quality_report_flags_high_diff_inside_broad_zone_as_declared_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -597,13 +596,13 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertTrue(declared)
             self.assertEqual(declared[0]["coverage_status"], "weakly_covered")
             self.assertIn("declared_region_review", declared[0]["suggestion"])
-            self.assertTrue(quality["review_tiles"])
-            self.assertTrue((out_dir / quality["review_tiles"][0]["path"]).exists())
+            self.assertNotIn("review_tiles", quality)
             summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
             self.assertIn("declared_region_review", summary)
+            self.assertNotIn("review_tiles", summary)
             report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("Review Tiles", report)
-            self.assertIn("review_tiles/", report)
+            self.assertNotIn("Region Review Tiles", report)
+            self.assertNotIn("review_tiles/", report)
 
     def test_quality_report_does_not_let_large_text_component_hide_high_diff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -668,18 +667,12 @@ class SkillExpertRunnerTest(unittest.TestCase):
             summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
             self.assertIn("granularity_warnings", summary)
 
-    def test_quality_report_flags_suspicious_crop_nobg_asset_integrity(self) -> None:
+    def test_quality_report_flags_suspicious_crop_nobg_boundary_integrity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image = root / "input.png"
             canvas = Image.new("RGB", (120, 100), "white")
-            for x in range(35, 72):
-                for y in (35, 70):
-                    canvas.putpixel((x, y), (0, 0, 0))
-            for y in range(35, 71):
-                for x in (35, 72):
-                    canvas.putpixel((x, y), (0, 0, 0))
-            for x in range(43, 58):
+            for x in range(39, 64):
                 for y in range(43, 58):
                     canvas.putpixel((x, y), (210, 40, 40))
             canvas.save(image)
@@ -696,7 +689,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                             "schema": "happyfigure.edit.element_analysis.v1",
                             "source": "skill_expert_model",
                             "canvas": {"width": 120, "height": 100},
-                            "strategy_summary": "Only the foreground icon was cropped; card border was missed.",
+                            "strategy_summary": "The foreground icon crop is too narrow.",
                             "elements": [
                                 {
                                     "box_id": "I001",
@@ -705,8 +698,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
                                     "kind": "icon",
                                     "asset_strategy": "crop_nobg",
                                     "confidence": "medium",
-                                    "reason": "Foreground icon inside a larger card.",
-                                    "evidence": ["Red square foreground."],
+                                    "reason": "Foreground icon is clipped by the bbox.",
+                                    "evidence": ["Red square foreground continues outside the crop."],
                                 }
                             ],
                         },
@@ -732,7 +725,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
             asset_review = quality["asset_integrity_review"]
             self.assertTrue(asset_review)
             self.assertEqual(asset_review[0]["box_id"], "I001")
-            self.assertIn("missing icon/card background", asset_review[0]["suggestion"])
+            self.assertIn("crop_nobg boundary issue", asset_review[0]["suggestion"])
+            self.assertIn("Background/alpha edge differences alone are not actionable", asset_review[0]["suggestion"])
             self.assertTrue((out_dir / asset_review[0]["review_tile"]).exists())
             summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
             self.assertIn("asset_integrity_review", summary)
@@ -1069,6 +1063,424 @@ class SkillExpertRunnerTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_asset_ai_review_splits_top10_candidates_into_action_and_accepted(self) -> None:
+        probe = (
+            "import sys\n"
+            "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+            "import runpy\n"
+            "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='asset_ai_probe')\n"
+            "split = ns['apply_asset_ai_review_rows']\n"
+            "rows = [\n"
+            "    {'box_id': f'I{i:03d}', 'review_tile': f'asset_review_tiles/asset_{i:02d}_I{i:03d}.png'}\n"
+            "    for i in range(1, 14)\n"
+            "]\n"
+            "review = {\n"
+            "    'schema': 'happyfigure.edit.asset_ai_review.v1',\n"
+            "    'decisions': [\n"
+            "        {'box_id': 'I003', 'verdict': 'over_includes_text', 'action_required': True, 'proposed_fix': 'shrink bottom by 8px', 'result': 'pending'},\n"
+            "        {'box_id': 'I006', 'verdict': 'actual_clipped', 'action_required': True, 'proposed_fix': 'expand bottom by 6px', 'result': 'pending'},\n"
+            "        {'box_id': 'I008', 'verdict': 'over_includes_text', 'action_required': True, 'proposed_fix': 'shrink bottom by 6px', 'result': 'pending'},\n"
+            "        {'box_id': 'I010', 'verdict': 'acceptable_neighbor_diff', 'action_required': False, 'proposed_fix': 'none', 'result': 'accepted'},\n"
+            "        {'box_id': 'I011', 'verdict': 'ignored_outside_top10', 'action_required': True, 'proposed_fix': 'would be ignored', 'result': 'ignored'},\n"
+            "    ],\n"
+            "}\n"
+            "result = split(rows, review, limit=10)\n"
+            "assert [row['box_id'] for row in result['asset_action_required']] == ['I003', 'I006', 'I008'], result\n"
+            "accepted = [row['box_id'] for row in result['asset_accepted']]\n"
+            "assert 'I010' in accepted, accepted\n"
+            "assert 'I011' not in [row['box_id'] for row in result['asset_action_required']], result\n"
+            "assert 'I011' not in accepted, accepted\n"
+            "assert result['asset_ai_review_summary']['reviewed_candidate_count'] == 10, result\n"
+            "assert result['asset_ai_review_summary']['ignored_candidate_count'] == 3, result\n"
+            "print('ok')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_asset_ai_review_command_writes_top10_review_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run"
+            tile_dir = run_dir / "asset_review_tiles"
+            tile_dir.mkdir(parents=True)
+            rows = []
+            for index in range(1, 14):
+                tile = tile_dir / f"asset_{index:02d}_I{index:03d}.png"
+                Image.new("RGB", (12, 12), "white").save(tile)
+                rows.append(
+                    {
+                        "box_id": f"I{index:03d}",
+                        "bbox": [index, index, 8, 8],
+                        "risk_level": "medium",
+                        "risk_sides": ["bottom"],
+                        "suggestion": "test candidate",
+                        "review_tile": f"asset_review_tiles/{tile.name}",
+                    }
+                )
+            (run_dir / "quality_report.json").write_text(
+                json.dumps({"asset_integrity_review": rows}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            decisions = run_dir / "asset_ai_decisions.json"
+            decisions.write_text(
+                json.dumps(
+                    {
+                        "source": "codex_gpt_vlm",
+                        "decisions": [
+                            {
+                                "box_id": f"I{index:03d}",
+                                "verdict": "actual_clipped" if index == 6 else "acceptable_neighbor_diff",
+                                "action_required": index == 6,
+                                "proposed_fix": "expand bottom by 6px" if index == 6 else "none",
+                                "result": "pending" if index == 6 else "accepted_no_change",
+                                "reason": "visual top-10 review",
+                            }
+                            for index in range(1, 11)
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(RUNNER),
+                    "asset-ai-review",
+                    "--run-dir",
+                    str(run_dir),
+                    "--decisions",
+                    str(decisions),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            payload = json.loads((run_dir / "asset_ai_review.json").read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], "happyfigure.edit.asset_ai_review.v1")
+            self.assertEqual(payload["candidate_limit"], 10)
+            self.assertEqual(payload["reviewed_candidate_count"], 10)
+            self.assertEqual(payload["ignored_candidate_count"], 3)
+            self.assertEqual(len(payload["decisions"]), 10)
+            self.assertEqual(payload["decisions"][5]["box_id"], "I006")
+            self.assertEqual(payload["decisions"][5]["review_tile"], "asset_review_tiles/asset_06_I006.png")
+            self.assertNotIn("I013", {decision["box_id"] for decision in payload["decisions"]})
+
+    def test_asset_ai_review_prepare_writes_top10_batch_request(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run"
+            tile_dir = run_dir / "asset_review_tiles"
+            tile_dir.mkdir(parents=True)
+            rows = []
+            for index in range(1, 13):
+                tile = tile_dir / f"asset_{index:02d}_I{index:03d}.png"
+                Image.new("RGB", (48, 36), "white").save(tile)
+                rows.append(
+                    {
+                        "box_id": f"I{index:03d}",
+                        "bbox": [index, index, 8, 8],
+                        "risk_level": "medium",
+                        "risk_sides": ["bottom"],
+                        "suggestion": "test candidate",
+                        "review_tile": f"asset_review_tiles/{tile.name}",
+                    }
+                )
+            (run_dir / "quality_report.json").write_text(
+                json.dumps({"asset_integrity_review": rows}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(RUNNER),
+                    "asset-ai-review",
+                    "--run-dir",
+                    str(run_dir),
+                    "--prepare",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            status = json.loads(result.stdout)
+            self.assertEqual(status["prepared_candidate_count"], 10)
+            self.assertEqual(status["ignored_candidate_count"], 2)
+            request = json.loads((run_dir / "asset_ai_review_request.json").read_text(encoding="utf-8"))
+            self.assertEqual(request["candidate_limit"], 10)
+            self.assertEqual(len(request["candidates"]), 10)
+            self.assertEqual(request["candidates"][0]["contact_sheet_label"], "01")
+            self.assertEqual(request["candidates"][9]["box_id"], "I010")
+            self.assertNotIn("I011", {candidate["box_id"] for candidate in request["candidates"]})
+            request_text = json.dumps(request, ensure_ascii=False)
+            for required in [
+                "edge-by-edge",
+                "left, right, top, bottom",
+                "document glyph",
+                "pictogram",
+                "thumbnail",
+                "actual_clipped",
+                "reason must name the inspected edges",
+                "proposed_fix must give a concrete side or direction",
+            ]:
+                self.assertIn(required, request_text)
+            contact = run_dir / "asset_review_top10_contact.png"
+            self.assertTrue(contact.exists())
+            with Image.open(contact) as image:
+                self.assertGreater(image.width, 100)
+                self.assertGreater(image.height, 80)
+
+    def test_asset_ai_contact_sheet_label_excludes_bbox_metadata(self) -> None:
+        probe = (
+            "import sys\n"
+            "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+            "import runpy\n"
+            "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='contact_label_probe')\n"
+            "label = ns['contact_sheet_label_text']({'contact_sheet_label': '03', 'box_id': 'I006', 'bbox': [1, 2, 3, 4], 'risk_sides': ['bottom']})\n"
+            "assert label == '03 I006', label\n"
+            "assert 'bbox' not in label and 'bottom' not in label, label\n"
+            "print('ok')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_asset_ai_contact_sheet_uses_visual_only_tile_crop(self) -> None:
+        probe = (
+            "import sys\n"
+            "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+            "import runpy\n"
+            "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='contact_crop_probe')\n"
+            "assert ns['contact_sheet_visual_crop_box'](300, 220) == (0, 54, 300, 176)\n"
+            "assert ns['contact_sheet_visual_crop_box'](300, 90) == (0, 0, 300, 90)\n"
+            "print('ok')\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_asset_integrity_ignores_alpha_edge_without_outside_crop_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            asset_dir = run_dir / "assets"
+            asset_dir.mkdir()
+            asset = Image.new("RGBA", (20, 20), (0, 0, 0, 0))
+            ImageDraw.Draw(asset).rectangle([0, 4, 19, 15], fill=(20, 20, 20, 255))
+            asset.save(asset_dir / "I001.png")
+            raw_diff = Image.new("RGB", (40, 40), "black")
+            probe = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "from PIL import Image\n"
+                "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+                "import runpy\n"
+                "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='asset_threshold_probe')\n"
+                "row = ns['asset_integrity_row'](\n"
+                "    Path(r'" + str(run_dir) + "'),\n"
+                "    Image.open(r'" + str(run_dir / "diff.png") + "'),\n"
+                "    {'box_id': 'I001', 'kind': 'icon', 'asset_strategy': 'crop_nobg', 'bbox': [10, 10, 20, 20]},\n"
+                ")\n"
+                "assert row is None, row\n"
+                "print('ok')\n"
+            )
+            raw_diff.save(run_dir / "diff.png")
+            result = subprocess.run(
+                [sys.executable, "-c", probe],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_asset_integrity_prioritizes_declared_text_inside_asset_bbox(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            asset_dir = run_dir / "assets"
+            asset_dir.mkdir()
+            Image.new("RGBA", (30, 30), (0, 0, 0, 0)).save(asset_dir / "I001.png")
+            Image.new("RGB", (80, 80), "black").save(run_dir / "diff.png")
+            probe = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "from PIL import Image\n"
+                "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+                "import runpy\n"
+                "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='asset_text_probe')\n"
+                "points = [{'x': 35.0, 'y': 42.0, 'text': 'Sections'}, {'x': 35.0, 'y': 70.0, 'text': 'Below'}]\n"
+                "row = ns['asset_integrity_row'](\n"
+                "    Path(r'" + str(run_dir) + "'),\n"
+                "    Image.open(r'" + str(run_dir / "diff.png") + "'),\n"
+                "    {'box_id': 'I001', 'kind': 'icon', 'asset_strategy': 'crop_nobg', 'bbox': [20, 20, 30, 30]},\n"
+                "    text_baselines=points,\n"
+                ")\n"
+                "assert row is not None, row\n"
+                "assert row['priority'] == 4, row\n"
+                "assert row['internal_risks'][0]['type'] == 'declared_text_inside_asset_bbox', row\n"
+                "assert row['internal_risks'][0]['labels'] == ['Sections'], row\n"
+                "print('ok')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", probe],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_svg_text_baseline_points_reads_tspan_positions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            svg = Path(tmp) / "output.svg"
+            svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<text x="100" y="200"><tspan x="100" dy="0">One</tspan><tspan x="100" dy="30">Two</tspan></text>'
+                "</svg>",
+                encoding="utf-8",
+            )
+            probe = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+                "import runpy\n"
+                "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='svg_text_probe')\n"
+                "points = ns['svg_text_baseline_points'](Path(r'" + str(svg) + "'))\n"
+                "assert points == [{'x': 100.0, 'y': 200.0, 'text': 'One'}, {'x': 100.0, 'y': 230.0, 'text': 'Two'}], points\n"
+                "print('ok')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", probe],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_skill_document_requires_asset_review_first_and_no_region_review_gate(self) -> None:
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        for required in [
+            "Asset Review top 10",
+            "First review gate: Asset Review top 10",
+            "before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt`",
+            "asset-ai-review",
+            "--prepare",
+            "asset_review_top10_contact.png",
+            "asset_ai_review.json",
+            "The shortlist is ordered to surface likely text/neighbor contamination first",
+            "The contact sheet should show only the candidate number, `box_id`, and visual comparison panels",
+            "`actual_clipped`: the visible asset is cut off",
+            "`over_includes_text`: a label or other readable text is inside the asset",
+            "`over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset",
+            "`acceptable_crop`: the asset is visually complete",
+            "Do not convert recognized icons into editable SVG",
+            "fix the bbox or switch between `crop` and `crop_nobg`",
+        ]:
+            self.assertIn(required, skill)
+        for forbidden in [
+            "review-ai-review",
+            "review_ai_review.json",
+            "review_action_required",
+            "Region Review Tiles",
+            "top five `review_tiles/`",
+        ]:
+            self.assertNotIn(forbidden, skill)
+
+    def test_prompts_forbid_svg_redraw_of_recognized_small_icons(self) -> None:
+        combined = "\n".join(
+            [
+                (ROOT / "prompts" / "expert_structure.md").read_text(encoding="utf-8"),
+                (ROOT / "prompts" / "expert_svg.md").read_text(encoding="utf-8"),
+            ]
+        )
+        for required in [
+            "小图标、logo、pictogram、文档符号、UI glyph、头像、徽章、缩略小图、复杂小图示",
+            "默认必须用截图资产表示",
+            "SVG 只用于大结构",
+            "禁止把已经识别的小 icon 转成可编辑 SVG",
+            "避免 `crop_nobg` 自动扩边吃进标签",
+            "正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略",
+            "标签应拆成独立可编辑文字",
+        ]:
+            self.assertIn(required, combined)
+
+    def test_asset_review_tiles_report_uses_plain_language_ai_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            quality_path = Path(tmp) / "quality_report.json"
+            quality_path.write_text(
+                json.dumps(
+                    {
+                        "asset_integrity_review": [
+                            {
+                                "box_id": "I301",
+                                "bbox": [1944, 1170, 196, 238],
+                                "risk_level": "high",
+                                "risk_sides": ["bottom"],
+                                "suggestion": "machine candidate text",
+                                "review_tile": "asset_review_tiles/asset_02_I301.png",
+                                "ai_review": {
+                                    "verdict": "over_includes_text",
+                                    "action_required": True,
+                                    "proposed_fix": "Shrink bottom above the label.",
+                                    "result": "pending_expert_response_update",
+                                    "reason": "The asset visibly includes the Entity Editing label.",
+                                },
+                            },
+                            {
+                                "box_id": "I102",
+                                "bbox": [749, 527, 118, 126],
+                                "risk_level": "high",
+                                "risk_sides": ["bottom"],
+                                "suggestion": "machine candidate text",
+                                "review_tile": "asset_review_tiles/asset_01_I102.png",
+                                "ai_review": {
+                                    "verdict": "acceptable_neighbor_diff",
+                                    "action_required": False,
+                                    "proposed_fix": "none",
+                                    "result": "accepted_no_change",
+                                    "reason": "The label is outside the visible asset.",
+                                },
+                            },
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            probe = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, r'" + str(RUNNER.parent) + "')\n"
+                "import runpy\n"
+                "ns = runpy.run_path(r'" + str(RUNNER) + "', run_name='plain_report_probe')\n"
+                "html = ns['asset_review_tiles_html_text'](Path(r'" + str(quality_path) + "'))\n"
+                "assert 'I301 · 需要修改' in html, html\n"
+                "assert '判定：文字被包含进 asset' in html, html\n"
+                "assert '原因：The asset visibly includes the Entity Editing label.' in html, html\n"
+                "assert 'I102 · 已接受' in html, html\n"
+                "assert '判定：相邻差异可接受' in html, html\n"
+                "print('ok')\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", probe],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.stdout.strip(), "ok")
 
 if __name__ == "__main__":
     unittest.main()

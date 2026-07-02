@@ -61,7 +61,8 @@ Execution discipline:
 3. Decompose the figure by eye:
 
    - Identify titles, labels, section containers, panels, tables, axes, nodes, arrows, legends, callouts, icons, logos, screenshots, photos, heatmaps, and dense plots.
-   - Split every icon, logo, badge, button, avatar, app/document glyph, and complex small symbol into its own tight `crop_nobg` element unless it is only a primitive mark such as a plain circle or line.
+   - Follow `prompts/expert_structure.md` as the single source of truth for `svg_self_draw` vs raster asset decisions.
+   - Split complex visual glyphs, miniature diagrams, screenshots, dense plots, and other high-entropy local units into their own `crop` or `crop_nobg` elements.
    - Estimate each element bbox as integer pixels `[x, y, w, h]` in the original canvas coordinate system.
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable whenever they can be faithfully redrawn.
 
@@ -76,23 +77,52 @@ Execution discipline:
    ```
 
    During `apply-response`, the runner materializes assets, validates `output.svg`,
-   renders it to `rendered.png`, computes `diff.png`, writes review tiles, and
+   renders it to `rendered.png`, computes `diff.png`, writes Asset Review tiles, and
    performs one deterministic `crop_nobg` boundary repair pass. It does not
    generate PPTX. Iterate on SVG quality first; PPTX export happens only in
    `package-run` after the final SVG review is acceptable.
 
-6. Verify visually:
+6. Run Asset Review before global visual review:
 
-   - Open the original image, the regenerated `outputs/<image-stem>_work/element_overlay.png`, `outputs/<image-stem>_work/rendered.png`, and `outputs/<image-stem>_work/diff.png`.
-   - Read `outputs/<image-stem>_work/quality_summary.txt` first. Use `quality_report.json` only when the summary is not enough.
-   - Inspect `asset_integrity_review` in `quality_summary.txt` first. Open the listed `asset_review_tiles/` files before generic `review_tiles/`; these are dedicated checks for clipped icons, missing card backgrounds, and bad `crop_nobg` bboxes.
-   - Inspect at most the top five files listed under `outputs/<image-stem>_work/review_tiles/`. These local original/rendered/diff tiles are for high-value checks, not for exhaustively reviewing every diff.
-   - Prioritize `asset_integrity_review`, then `granularity_warnings`, then review tiles before global pixel diff scores. Large `text`/`group`/`panel` bboxes can hide missing icons, missing card backgrounds, and wrong connectors.
-   - Review in this order: incomplete `crop`/`crop_nobg` assets; missing icon/card/container backgrounds; graph node shape and edge topology mistakes; missing characters/content; small text/icon offsets.
-   - Prioritize `declared_region_review` for high-diff content hidden inside broad zones/panels, `unassigned_diff_regions` for missing glyphs/unmodeled elements, and `diff_regions[].near_crop_edges` for incomplete `crop` or `crop_nobg` bboxes.
-   - Read `outputs/<image-stem>_work/crop_repair_report.json`; accept applied repairs unless visual review shows overreach, and inspect `review` candidates before manually changing bbox or strategy.
-   - Iterate first on incomplete crops, missing card backgrounds, wrong graph shapes/links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable unless they materially change readability or meaning.
+   - First review gate: Asset Review top 10. Do this before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt` for global visual quality.
+   - Asset Review top 10 must go through AI/VLM 二次判定. Treat the runner output as a shortlist of crops to inspect, not as final proof that every listed crop is wrong.
+   - The shortlist is ordered to surface likely text/neighbor contamination first. Pay closest attention to early candidates whose crop visibly contains labels, lines, arrows, borders, icons, or panel fragments that should remain separate.
+   - Prepare one batched AI/VLM review packet instead of reviewing assets one by one:
+
+     ```bash
+     .venv/bin/python scripts/run_expert_mvp.py asset-ai-review \
+       --run-dir outputs/<image-stem>_work \
+       --prepare
+     ```
+
+     This writes `asset_review_top10_contact.png` and `asset_ai_review_request.json`. The contact sheet should show only the candidate number, `box_id`, and visual comparison panels; keep bbox, risk sides, and algorithmic suggestions in the request JSON so they do not distract visual judgment. Give the contact sheet to AI/VLM as one batch and request exactly one structured decision per listed candidate.
+   - Open the original image and `outputs/<image-stem>_work/asset_review_top10_contact.png` before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt`. Check every candidate edge by edge: left, right, top, bottom. If any visible part of an icon, document glyph, pictogram, thumbnail, UI detail, person, magnifier, or network node is cut by the crop edge, mark it `actual_clipped`.
+   - Inspect only the first 10 `asset_integrity_review` rows and their contact-sheet labels. Ignore lower-ranked asset candidates in that pass so a fixed batch does not reveal an endless next batch.
+   - For every top-10 asset candidate, the AI/VLM decision must state `box_id`, `verdict`, `action_required`, `proposed_fix`, `result`, and `reason`. Use these verdicts and fixes:
+     - `actual_clipped`: the visible asset is cut off. Expand the bbox on the clipped side and re-run `apply-response`.
+     - `over_includes_text`: a label or other readable text is inside the asset. Shrink the bbox to exclude the text, or split the label into editable SVG text outside the asset.
+     - `over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset. Shrink the bbox or split that neighboring element into its own SVG/crop element.
+     - `wrong_strategy`: the element should be `crop` instead of `crop_nobg`, or should be split into an editable SVG container plus a foreground crop.
+     - `acceptable_crop`: the asset is visually complete and does not contain unrelated visible content. Do not change the bbox.
+   - Write those AI/VLM decisions to a local JSON file, then run:
+
+     ```bash
+     .venv/bin/python scripts/run_expert_mvp.py asset-ai-review \
+       --run-dir outputs/<image-stem>_work \
+       --decisions outputs/<image-stem>_work/asset_ai_decisions.json
+     ```
+
+     This validates exactly the top 10 candidates, writes `asset_ai_review.json`, and refreshes `quality_summary.txt`, `quality_report.json`, and `report.html` with each candidate's judgment, modification plan, and result.
+   - Act only on `asset_action_required`. Do not treat raw `asset_integrity_review` candidates or missing `asset_ai_review.json` as accepted decisions.
+   - For recognized small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, thumbnails, and complex small diagrams, prefer screenshot assets. Do not convert recognized icons into editable SVG to avoid crop/crop_nobg boundary problems.
+   - If an icon crop is incomplete or contains a label, fix the bbox or switch between `crop` and `crop_nobg`; keep the icon screenshot complete, tight, and as label-free as possible, then split labels into editable SVG text.
+   - After all `asset_action_required` items are fixed or explicitly accepted, open the original image, regenerated `outputs/<image-stem>_work/element_overlay.png`, `outputs/<image-stem>_work/rendered.png`, and `outputs/<image-stem>_work/diff.png`.
+   - Read `outputs/<image-stem>_work/quality_summary.txt` for overall visual confirmation. Use `quality_report.json` only when the summary is not enough.
+   - Then inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before global pixel diff scores. Large `text`/`group`/`panel` bboxes can hide missing icons, missing card backgrounds, and wrong connectors.
+   - Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes/links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
+   - Read `outputs/<image-stem>_work/crop_repair_report.json`; accept applied repairs unless visual review shows overreach before manually changing bbox or strategy.
    - Re-run `apply-response` from the skill root after each `expert_response.json` update. Do not run commands from inside the work directory.
+   - Offline eval can be used while developing this skill, but normal runs must not require known answers or user-provided labels. Never present a replay of user feedback as autonomous AI/VLM validation.
 
 7. Package the run for delivery instead of manually copying selected files:
 
@@ -105,8 +135,9 @@ Execution discipline:
    This generates the final `output.pptx` from the reviewed `output.svg`, then
    preserves the canonical filenames used by `report.html`: `output.svg`,
    `output.pptx`, `element_overlay.png`, `rendered.png`, `diff.png`,
-   `quality_summary.txt`, `quality_report.json`, `crop_repair_report.json`,
-   `run_status.json`, `review_tiles/`, and `assets/`. It also derives a Figma
+   `quality_summary.txt`, `quality_report.json`, `asset_ai_review.json`,
+   `crop_repair_report.json`, `run_status.json`, `asset_review_tiles/`, and
+   `assets/`. It also derives a Figma
    delivery under `figma/`: `figma/output.figma.svg` embeds `assets/*` as
    base64 data URIs so it can be dragged into Figma, and
    `figma/figma_payload.json` bundles the canonical SVG, element analysis, and
@@ -117,24 +148,15 @@ Execution discipline:
 
 ## Asset Strategy Rules
 
-Choose exactly one strategy per element:
+Use `prompts/expert_structure.md` as the canonical asset strategy guide. Keep these workflow-level guardrails in mind:
 
-| Strategy | Use for | Avoid |
-| --- | --- | --- |
-| `svg_self_draw` | Text, labels, boxes, panels, tables, axes, arrows, connectors, formulas, simple geometry | Dense images or complex icons that would be visually wrong if redrawn |
-| `crop_nobg` | Separable foreground objects: icons, logos, badges, buttons, avatars, app/document glyphs, complex small symbols | Whole cards, screenshots, plots, or objects whose background must remain |
-| `crop` | Photos, screenshots, heatmaps, microscopy, textures, complex 3D renders, statistical/function plots, dense raster regions | Text/boxes/arrows that should remain editable |
-
-Decision order:
-
-1. If SVG primitives can redraw it faithfully, use `svg_self_draw`.
-2. If redraw would distort it but the foreground can be separated, use `crop_nobg` with a tight bbox around the object only.
-3. If fidelity matters and the background must stay, use `crop`.
-4. Do not simplify these foreground objects into editable line art and do not hide them inside a larger `svg_self_draw` panel.
-5. Do not make one crop larger than 75% of the canvas; keep decomposing the figure.
+1. Choose exactly one strategy per element: `svg_self_draw`, `crop`, or `crop_nobg`.
+2. Prefer editable SVG only when the element can be faithfully redrawn with simple primitives.
+3. Use raster assets for complex visual glyphs, miniature embedded diagrams, screenshot-like thumbnails, dense plots, and any local unit where visual fidelity matters more than editability.
+4. Small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, thumbnails, and complex small diagrams default to screenshot assets; SVG is for large structures such as borders, panels, arrows, connector lines, dividers, table lines, label text, and very simple circles, rectangles, or base polygons.
+5. Do not convert recognized icons into editable SVG to avoid `crop_nobg` expanding into labels. If a crop is wrong, fix the bbox or switch between `crop` and `crop_nobg`; keep labels as separate editable SVG text.
 6. Do not use one giant `text`, `group`, `connector`, or panel bbox to cover many internal labels/icons; split by semantic element so review artifacts can expose missing pieces.
-7. For icon cards, separate the editable SVG card/container from the `crop_nobg` foreground icon, or use `crop` when the card background must remain raster-faithful.
-8. For network/KG regions, preserve node shape categories and edge topology explicitly; square nodes must not become circles unless the source uses circles.
+7. Do not make one crop larger than 75% of the canvas; keep decomposing the figure.
 
 ## expert_response.json Contract
 
@@ -178,6 +200,6 @@ Validation constraints:
 
 ## Mainline Boundaries
 
-Use only `scripts/run_expert_mvp.py`, `scripts/run_expert_mvp.py apply-response`, and `scripts/run_expert_mvp.py package-run` for normal reconstruction and delivery.
+Use only `scripts/run_expert_mvp.py`, `scripts/run_expert_mvp.py apply-response`, `scripts/run_expert_mvp.py asset-ai-review`, and `scripts/run_expert_mvp.py package-run` for normal reconstruction and delivery.
 
 Do not describe fallback outputs as final high-quality editable reconstructions.

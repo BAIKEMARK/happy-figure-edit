@@ -109,15 +109,18 @@ outputs/example_work/expert_response.json
 
 - `outputs/example_work/output.svg`: 可编辑 SVG。
 - `outputs/example_work/element_overlay.png`: 元素框叠加图。
+- `outputs/example_work/asset_review_top10_contact.png`: `asset-ai-review --prepare` 生成的首轮资产审查 contact sheet。
 - `outputs/example_work/report.html`: 便于浏览的结果报告。
 - `outputs/example_work/rendered.png`: SVG 渲染结果。
 - `outputs/example_work/diff.png`: 原图与渲染图的差异。
 - `outputs/example_work/quality_summary.txt`: 优先阅读的短质量摘要。
 - `outputs/example_work/quality_report.json`: 差异指标和质量检查结果。
-- `outputs/example_work/review_tiles/*.png`: 局部原图 / 渲染 / diff 三联图，用于检查大 zone 内部问题。
+- `outputs/example_work/asset_review_tiles/*.png`: 资产裁切候选图，用于首轮 Asset Review。
 - `outputs/example_work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
-`report.html` 使用相对路径引用 `output.svg`、`element_overlay.png`、`rendered.png`、`diff.png`、`review_tiles/` 和 `assets/`。交付目录默认只保留这些 canonical 文件，避免为同一份 `SVG` / `PPTX` 额外生成重复副本。
+`apply-response` 后先运行 `asset-ai-review --prepare`，看原图和 `asset_review_top10_contact.png`，填写 `asset_ai_review.json` 并只修 `asset_action_required`；之后再看 `rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+
+`report.html` 使用相对路径引用 `output.svg`、`element_overlay.png`、`rendered.png`、`diff.png`、`asset_review_tiles/` 和 `assets/`。交付目录默认只保留这些 canonical 文件，避免为同一份 `SVG` / `PPTX` 额外生成重复副本。
 
 推荐使用内置打包命令生成交付目录:
 

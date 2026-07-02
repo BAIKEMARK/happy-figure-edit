@@ -37,6 +37,8 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 if str(SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(SKILL_ROOT))
 
+ASSET_AI_REVIEW_LIMIT = 10
+
 
 @dataclass(frozen=True)
 class ImageInfo:
@@ -48,6 +50,50 @@ class ImageInfo:
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "asset-ai-review":
+        parser = argparse.ArgumentParser(description="Prepare or write Asset Review top-10 AI/VLM decisions")
+        parser.add_argument("command")
+        parser.add_argument("--run-dir", required=True, help="Existing run directory with quality_report.json")
+        parser.add_argument("--prepare", action="store_true", help="Write the top-10 contact sheet and request JSON")
+        parser.add_argument("--decisions", required=False, help="AI/VLM decision JSON for the top asset tiles")
+        parser.add_argument("--out", required=False, help="Output path; defaults to <run-dir>/asset_ai_review.json")
+        args = parser.parse_args()
+        run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
+        if args.prepare:
+            request_path, contact_path, payload = prepare_asset_ai_review_request(run_dir)
+            print(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "asset_ai_review_request": str(request_path),
+                        "contact_sheet": str(contact_path),
+                        "prepared_candidate_count": payload.get("prepared_candidate_count", 0),
+                        "ignored_candidate_count": payload.get("ignored_candidate_count", 0),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        if not args.decisions:
+            parser.error("--decisions is required unless --prepare is used")
+        review_path, payload = write_asset_ai_review_file(
+            run_dir,
+            Path(args.decisions).expanduser().resolve(strict=True),
+            Path(args.out).expanduser().resolve() if args.out else None,
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "asset_ai_review": str(review_path),
+                    "reviewed_candidate_count": payload.get("reviewed_candidate_count", 0),
+                    "ignored_candidate_count": payload.get("ignored_candidate_count", 0),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
     if len(sys.argv) > 1 and sys.argv[1] == "package-run":
         parser = argparse.ArgumentParser(description="Package a Happy Figure Edit run for delivery")
         parser.add_argument("command")
@@ -218,7 +264,33 @@ def write_element_overlay(out_dir: Path, analysis: dict[str, Any]) -> Path:
     if not isinstance(elements, list):
         elements = []
 
-    for element in elements:
+    def _overlay_z_order(element: dict[str, Any]) -> tuple[int, int]:
+        # Draw broad structural boxes first so crop/crop_nobg icon frames stay on top.
+        strategy = element.get("asset_strategy")
+        kind = element.get("kind")
+        if strategy in ("crop", "crop_nobg"):
+            layer = 2
+        elif kind == "text":
+            layer = 1
+        else:
+            layer = 0
+        bbox = element.get("bbox")
+        area = 0
+        if (
+            isinstance(bbox, list)
+            and len(bbox) == 4
+            and all(isinstance(v, int) for v in bbox)
+        ):
+            area = bbox[2] * bbox[3]
+        # Within the same layer, draw larger boxes first so smaller ones stay on top.
+        return (layer, -area)
+
+    ordered_elements = sorted(
+        (element for element in elements if isinstance(element, dict)),
+        key=_overlay_z_order,
+    )
+
+    for element in ordered_elements:
         if not isinstance(element, dict):
             continue
         bbox = element.get("bbox")
@@ -375,6 +447,7 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
         "run_status.json",
         "quality_report.json",
         "quality_summary.txt",
+        "asset_ai_review.json",
         "crop_repair_report.json",
         "element_overlay.png",
         "rendered.png",
@@ -394,10 +467,6 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     if assets_source.is_dir():
         shutil.copytree(assets_source, out_dir / "assets", dirs_exist_ok=True)
         copied.extend(str(path.relative_to(run_dir)) for path in sorted(assets_source.glob("**/*")) if path.is_file())
-    review_source = run_dir / "review_tiles"
-    if review_source.is_dir():
-        shutil.copytree(review_source, out_dir / "review_tiles", dirs_exist_ok=True)
-        copied.extend(str(path.relative_to(run_dir)) for path in sorted(review_source.glob("**/*")) if path.is_file())
     asset_review_source = run_dir / "asset_review_tiles"
     if asset_review_source.is_dir():
         shutil.copytree(asset_review_source, out_dir / "asset_review_tiles", dirs_exist_ok=True)
@@ -822,7 +891,6 @@ def write_report(out_dir: Path) -> Path:
     crop_repair_text = read_text_if_exists(out_dir / "crop_repair_report.json", "crop_repair_report.json not found.")
     top_diff_text = top_component_diff_text(out_dir / "quality_report.json")
     diff_region_text = actionable_diff_region_text(out_dir / "quality_report.json")
-    review_tiles_html = review_tiles_html_text(out_dir / "quality_report.json")
     asset_review_tiles_html = asset_review_tiles_html_text(out_dir / "quality_report.json")
     html = report_template_text()
     html = (
@@ -831,7 +899,6 @@ def write_report(out_dir: Path) -> Path:
         .replace("__TOP_DIFFS__", escape(top_diff_text))
         .replace("__ACTIONABLE_DIFF_REGIONS__", escape(diff_region_text))
         .replace("__ASSET_REVIEW_TILES__", asset_review_tiles_html)
-        .replace("__REVIEW_TILES__", review_tiles_html)
         .replace("__STATUS__", escape(status_text))
         .replace("__ANALYSIS__", escape(analysis_text))
         .replace("__QUALITY__", escape(quality_text))
@@ -857,6 +924,7 @@ def report_dependency_text(out_dir: Path, input_asset: str) -> str:
         "rendered.png",
         "diff.png",
         "asset_review_tiles",
+        "asset_ai_review.json",
         "quality_summary.txt",
         "crop_repair_report.json",
     ]
@@ -923,34 +991,6 @@ def actionable_diff_region_text(path: Path) -> str:
     return "\n".join(lines) if lines else "No actionable diff regions available."
 
 
-def review_tiles_html_text(path: Path) -> str:
-    if not path.exists():
-        return "<p class=\"missing\">quality_report.json not found.</p>"
-    try:
-        quality = read_json(path)
-    except Exception as exc:
-        return f"<p class=\"missing\">Unable to read quality_report.json: {escape(str(exc))}</p>"
-    rows = quality.get("review_tiles")
-    if not isinstance(rows, list) or not rows:
-        return "<p class=\"missing\">No review tiles generated.</p>"
-    blocks = []
-    for row in rows[:5]:
-        if not isinstance(row, dict):
-            continue
-        tile = row.get("path")
-        if not isinstance(tile, str) or not tile:
-            continue
-        caption = (
-            f"bbox={row.get('bbox', '?')} area={row.get('area', '?')} "
-            f"suggestion={row.get('suggestion', '')}"
-        )
-        blocks.append(
-            f'<figure><img src="{escape(tile)}" alt="review tile">'
-            f'<figcaption>{escape(caption)}</figcaption></figure>'
-        )
-    return "\n".join(blocks) if blocks else "<p class=\"missing\">No review tiles generated.</p>"
-
-
 def asset_review_tiles_html_text(path: Path) -> str:
     if not path.exists():
         return "<p class=\"missing\">quality_report.json not found.</p>"
@@ -968,16 +1008,76 @@ def asset_review_tiles_html_text(path: Path) -> str:
         tile = row.get("review_tile")
         if not isinstance(tile, str) or not tile:
             continue
-        caption = (
-            f"{row.get('box_id', '?')} risk={row.get('risk_level', '?')} "
-            f"bbox={row.get('bbox', '?')} sides={row.get('risk_sides', [])} "
-            f"suggestion={row.get('suggestion', '')}"
-        )
         blocks.append(
             f'<figure><img src="{escape(tile)}" alt="asset review tile">'
-            f'<figcaption>{escape(caption)}</figcaption></figure>'
+            f"{asset_ai_caption_html(row)}</figure>"
         )
     return "\n".join(blocks) if blocks else "<p class=\"missing\">No suspicious asset crops detected.</p>"
+
+
+def asset_ai_caption_html(row: dict[str, Any]) -> str:
+    box_id = str(row.get("box_id") or "?")
+    ai = row.get("ai_review") if isinstance(row.get("ai_review"), dict) else None
+    if ai:
+        status = ai_action_status(ai)
+        verdict = ai_verdict_label(str(ai.get("verdict") or "unknown"))
+        reason = str(ai.get("reason") or "未说明原因")
+        proposed_fix = str(ai.get("proposed_fix") or "none")
+        result = ai_result_label(str(ai.get("result") or "not_applied"))
+    else:
+        status = "未判定"
+        verdict = "未经过 AI/VLM 判定"
+        reason = "需要先运行 asset-ai-review。"
+        proposed_fix = "none"
+        result = "未处理"
+
+    machine = (
+        f"risk={row.get('risk_level', '?')} bbox={row.get('bbox', '?')} "
+        f"sides={row.get('risk_sides', [])}"
+    )
+    lines = [
+        f"{box_id} · {status}",
+        f"判定：{verdict}",
+        f"原因：{reason}",
+        f"修改方案：{proposed_fix}",
+        f"结果：{result}",
+        f"机器候选：{machine}",
+    ]
+    return "<figcaption>" + "".join(f"<div>{escape(line)}</div>" for line in lines) + "</figcaption>"
+
+
+def ai_action_status(ai: dict[str, Any]) -> str:
+    if ai.get("action_required"):
+        return "需要修改"
+    if ai.get("verdict") == "not_reviewed_by_ai":
+        return "未判定"
+    return "已接受"
+
+
+def ai_verdict_label(verdict: str) -> str:
+    labels = {
+        "actual_clipped": "asset 被裁断",
+        "over_includes_text": "文字被包含进 asset",
+        "over_includes_neighbor": "周围元素被包含进 asset",
+        "over_includes_background": "背景或邻近区域被多裁进 asset",
+        "acceptable_crop": "裁切可接受",
+        "acceptable_neighbor_diff": "相邻差异可接受",
+        "wrong_strategy": "asset 策略不合适",
+        "not_reviewed_by_ai": "未经过 AI/VLM 判定",
+    }
+    return labels.get(verdict, verdict or "未知")
+
+
+def ai_result_label(result: str) -> str:
+    labels = {
+        "accepted_no_change": "已接受，不改",
+        "accepted": "已接受",
+        "pending": "待更新 expert_response",
+        "pending_expert_response_update": "待更新 expert_response",
+        "candidate_only": "仅候选，未处理",
+        "not_applied": "未应用",
+    }
+    return labels.get(result, result or "未知")
 
 
 def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
@@ -989,18 +1089,35 @@ def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
         f"mean_abs_diff={pixel.get('mean_abs_diff', 'n/a')}",
         "",
         "Review priority:",
-        "1. Inspect incomplete crop/crop_nobg boundaries.",
-        "2. Inspect declared_region_review tiles for high-diff content hidden inside broad zones/panels.",
-        "3. Inspect unassigned_diff_regions for missing text, glyphs, or unmodeled elements.",
-        "4. Ignore tiny text/icon offsets unless readability or meaning changes.",
+        "1. Run Asset Review top-10 first and act only on asset_action_required.",
+        "2. Fix incomplete crop/crop_nobg boundaries, over-large crops, and wrong asset strategies.",
+        "3. After asset fixes, inspect rendered.png, diff.png, and global quality signals.",
+        "4. Inspect declared_region_review and unassigned_diff_regions for missing text, glyphs, or unmodeled elements.",
+        "5. Ignore tiny text/icon offsets unless readability or meaning changes.",
         "",
     ]
+    ai_summary = quality.get("asset_ai_review_summary")
+    if isinstance(ai_summary, dict) and ai_summary:
+        lines.extend(
+            [
+                "Asset AI review summary:",
+                f"  source={ai_summary.get('source', 'none')}",
+                f"  status={ai_summary.get('status', 'unknown')}",
+                f"  reviewed_candidate_count={ai_summary.get('reviewed_candidate_count', 0)}",
+                f"  ignored_candidate_count={ai_summary.get('ignored_candidate_count', 0)}",
+                f"  action_required_count={ai_summary.get('action_required_count', 0)}",
+                f"  accepted_count={ai_summary.get('accepted_count', 0)}",
+                f"  policy={ai_summary.get('policy', '')}",
+                "",
+            ]
+        )
     sections = [
         ("asset_integrity_review", quality.get("asset_integrity_review")),
+        ("asset_action_required", quality.get("asset_action_required")),
+        ("asset_accepted", quality.get("asset_accepted")),
         ("granularity_warnings", quality.get("granularity_warnings")),
         ("declared_region_review", quality.get("declared_region_review")),
         ("unassigned_diff_regions", quality.get("unassigned_diff_regions")),
-        ("review_tiles", quality.get("review_tiles")),
     ]
     for title, rows in sections:
         lines.append(f"{title}:")
@@ -1008,7 +1125,7 @@ def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
             lines.append("  none")
             lines.append("")
             continue
-        limit = 12 if title == "asset_integrity_review" else 5
+        limit = ASSET_AI_REVIEW_LIMIT
         for index, row in enumerate(rows[:limit], start=1):
             if not isinstance(row, dict):
                 continue
@@ -1022,10 +1139,33 @@ def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
                 )
             elif title == "asset_integrity_review":
                 tile_text = f" tile={row.get('review_tile')}" if isinstance(row.get("review_tile"), str) else ""
+                ai = row.get("ai_review") if isinstance(row.get("ai_review"), dict) else {}
+                if ai:
+                    lines.append(
+                        f"  {index}. {row.get('box_id')} {ai_action_status(ai)} | "
+                        f"判定={ai_verdict_label(str(ai.get('verdict') or 'unknown'))} | "
+                        f"原因={ai.get('reason', '')} | "
+                        f"修改方案={ai.get('proposed_fix', 'none')} | "
+                        f"结果={ai_result_label(str(ai.get('result') or 'not_applied'))} | "
+                        f"机器候选 risk={row.get('risk_level')} bbox={row.get('bbox')} "
+                        f"sides={row.get('risk_sides')}{tile_text}"
+                    )
+                else:
+                    lines.append(
+                        f"  {index}. box_id={row.get('box_id')} strategy={row.get('asset_strategy')} "
+                        f"bbox={row.get('bbox')} risk={row.get('risk_level')} "
+                        f"sides={row.get('risk_sides')} suggestion={row.get('suggestion')}{tile_text}"
+                    )
+            elif title in {"asset_action_required", "asset_accepted"}:
+                tile_text = f" tile={row.get('review_tile')}" if isinstance(row.get("review_tile"), str) else ""
+                ai = row.get("ai_review") if isinstance(row.get("ai_review"), dict) else {}
                 lines.append(
-                    f"  {index}. box_id={row.get('box_id')} strategy={row.get('asset_strategy')} "
-                    f"bbox={row.get('bbox')} risk={row.get('risk_level')} "
-                    f"sides={row.get('risk_sides')} suggestion={row.get('suggestion')}{tile_text}"
+                    f"  {index}. {row.get('box_id')} {ai_action_status(ai)} | "
+                    f"判定={ai_verdict_label(str(ai.get('verdict') or 'unknown'))} | "
+                    f"原因={ai.get('reason', '')} | "
+                    f"修改方案={ai.get('proposed_fix', 'none')} | "
+                    f"结果={ai_result_label(str(ai.get('result') or 'not_applied'))} | "
+                    f"bbox={row.get('bbox')}{tile_text}"
                 )
             else:
                 lines.append(
@@ -1091,8 +1231,10 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
         diff_regions,
         unassigned_diff_regions,
         declared_region_review,
-        review_tiles,
         asset_integrity_review,
+        asset_ai_review_summary,
+        asset_action_required,
+        asset_accepted,
     ) = compute_pixel_diff(out_dir, components)
     top_component_diffs = component_pixel_diff[:10]
     granularity_warnings = component_granularity_warnings(components)
@@ -1107,8 +1249,10 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
         "diff_regions": diff_regions,
         "unassigned_diff_regions": unassigned_diff_regions,
         "declared_region_review": declared_region_review,
-        "review_tiles": review_tiles,
         "asset_integrity_review": asset_integrity_review,
+        "asset_ai_review_summary": asset_ai_review_summary,
+        "asset_action_required": asset_action_required,
+        "asset_accepted": asset_accepted,
     }
     write_json(path, payload)
     write_quality_summary(out_dir, payload)
@@ -1124,6 +1268,8 @@ def compute_pixel_diff(
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, Any],
     list[dict[str, Any]],
     list[dict[str, Any]],
 ]:
@@ -1155,8 +1301,9 @@ def compute_pixel_diff(
             for region in diff_regions
             if region["coverage_status"] == "weakly_covered"
         ][:20]
-        review_tiles = write_review_tiles(out_dir, original, rendered_img, amplified, diff_regions)
         asset_integrity_review = write_asset_review_tiles(out_dir, original, rendered_img, diff, components)
+        asset_ai_review = load_asset_ai_review(out_dir)
+        asset_ai_split = apply_asset_ai_review_rows(asset_integrity_review, asset_ai_review, limit=ASSET_AI_REVIEW_LIMIT)
         return (
             {
                 "status": "ok",
@@ -1170,8 +1317,10 @@ def compute_pixel_diff(
             diff_regions,
             unassigned_regions,
             declared_review,
-            review_tiles,
-            asset_integrity_review,
+            asset_ai_split["asset_integrity_review"],
+            asset_ai_split["asset_ai_review_summary"],
+            asset_ai_split["asset_action_required"],
+            asset_ai_split["asset_accepted"],
         )
     except Exception as exc:
         return (
@@ -1183,6 +1332,8 @@ def compute_pixel_diff(
             [],
             [],
             [],
+            [],
+            {},
             [],
             [],
         )
@@ -1267,11 +1418,12 @@ def write_asset_review_tiles(
     review_dir.mkdir(parents=True, exist_ok=True)
 
     rows: list[dict[str, Any]] = []
+    text_baselines = svg_text_baseline_points(out_dir / "output.svg")
     for component in components:
         strategy = component.get("asset_strategy")
         if strategy not in {"crop", "crop_nobg"}:
             continue
-        row = asset_integrity_row(out_dir, raw_diff, component)
+        row = asset_integrity_row(out_dir, raw_diff, component, text_baselines=text_baselines)
         if row is None:
             continue
         rows.append(row)
@@ -1292,7 +1444,356 @@ def write_asset_review_tiles(
     return selected
 
 
-def asset_integrity_row(out_dir: Path, raw_diff: Image.Image, component: dict[str, Any]) -> dict[str, Any] | None:
+def write_asset_ai_review_file(
+    out_dir: Path,
+    decisions_path: Path,
+    output_path: Path | None = None,
+    limit: int = ASSET_AI_REVIEW_LIMIT,
+) -> tuple[Path, dict[str, Any]]:
+    quality = read_json(out_dir / "quality_report.json")
+    rows = quality.get("asset_integrity_review")
+    if not isinstance(rows, list):
+        rows = []
+    decisions = read_json(decisions_path)
+    payload = build_ai_review_payload(
+        schema="happyfigure.edit.asset_ai_review.v1",
+        source=decisions.get("source", "codex_gpt_vlm"),
+        rows=rows,
+        decisions=decisions,
+        limit=limit,
+        key_field="box_id",
+        tile_field="review_tile",
+        policy="AI/VLM must judge exactly the top 10 algorithmic Asset Review candidates as one batch; lower-ranked candidates are ignored in this pass.",
+    )
+    target = output_path or out_dir / "asset_ai_review.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    write_json(target, payload)
+    refresh_quality_with_ai_review(out_dir, asset_review=payload)
+    return target, payload
+
+
+def prepare_asset_ai_review_request(
+    out_dir: Path,
+    limit: int = ASSET_AI_REVIEW_LIMIT,
+) -> tuple[Path, Path, dict[str, Any]]:
+    quality = read_json(out_dir / "quality_report.json")
+    rows = quality.get("asset_integrity_review")
+    if not isinstance(rows, list):
+        rows = []
+    candidates = [row for row in rows[:limit] if isinstance(row, dict)]
+    request_candidates: list[dict[str, Any]] = []
+    for rank, row in enumerate(candidates, start=1):
+        box_id = str(row.get("box_id") or "").strip()
+        tile = str(row.get("review_tile") or "").strip()
+        if not box_id:
+            raise ValueError("Asset AI review candidate missing box_id")
+        if not tile:
+            raise ValueError(f"Asset AI review candidate {box_id} missing review_tile")
+        tile_path = out_dir / tile
+        if not tile_path.is_file():
+            raise ValueError(f"Asset AI review tile missing: {tile}")
+        request_candidates.append(
+            {
+                "candidate_rank": rank,
+                "contact_sheet_label": f"{rank:02d}",
+                "box_id": box_id,
+                "review_tile": tile,
+                "bbox": row.get("bbox"),
+                "risk_level": row.get("risk_level"),
+                "risk_score": row.get("risk_score"),
+                "risk_sides": row.get("risk_sides"),
+                "algorithmic_suggestion": row.get("suggestion", ""),
+            }
+        )
+
+    contact_path = out_dir / f"asset_review_top{limit}_contact.png"
+    write_asset_ai_contact_sheet(out_dir, request_candidates, contact_path)
+    request_path = out_dir / "asset_ai_review_request.json"
+    payload = {
+        "schema": "happyfigure.edit.asset_ai_review_request.v1",
+        "candidate_limit": limit,
+        "prepared_candidate_count": len(request_candidates),
+        "ignored_candidate_count": max(0, len(rows) - len(request_candidates)),
+        "contact_sheet": rel(out_dir, contact_path),
+        "policy": (
+            "Review the contact sheet as one VLM batch. Perform an edge-by-edge crop integrity "
+            "check for every candidate: inspect left, right, top, bottom separately. Mark "
+            "actual_clipped whenever any visible part of an icon, document glyph, pictogram, "
+            "person, magnifier, thumbnail, network node, UI detail, or other small asset is cut "
+            "off by an edge. Also flag crops that include extra labels, neighboring lines, arrows, "
+            "borders, icons, or panel fragments. Do not accept a crop with a generic 'looks "
+            "complete' reason: reason must name the inspected edges and the visual evidence. "
+            "Every proposed_fix must give a concrete side or direction, such as expand left/right "
+            "to keep the full icon, expand bottom to keep the complete document glyph, or shrink "
+            "bottom to exclude the caption while keeping the label as separate SVG text. Background "
+            "color or alpha-edge differences alone are not actionable."
+        ),
+        "required_decision_fields": [
+            "box_id",
+            "verdict",
+            "action_required",
+            "proposed_fix",
+            "result",
+            "reason",
+        ],
+        "allowed_verdicts": [
+            "actual_clipped",
+            "over_includes_text",
+            "over_includes_neighbor",
+            "acceptable_crop",
+            "wrong_strategy",
+        ],
+        "candidates": request_candidates,
+    }
+    write_json(request_path, payload)
+    return request_path, contact_path, payload
+
+
+def write_asset_ai_contact_sheet(out_dir: Path, candidates: list[dict[str, Any]], path: Path) -> None:
+    if not candidates:
+        Image.new("RGB", (640, 140), "white").save(path)
+        return
+    columns = min(5, max(1, len(candidates)))
+    thumb_w = 300
+    thumb_h = 180
+    label_h = 34
+    gap = 14
+    margin = 18
+    rows = (len(candidates) + columns - 1) // columns
+    sheet_w = margin * 2 + columns * thumb_w + (columns - 1) * gap
+    sheet_h = margin * 2 + rows * (thumb_h + label_h) + (rows - 1) * gap
+    sheet = Image.new("RGB", (sheet_w, sheet_h), "white")
+    draw = ImageDraw.Draw(sheet)
+    font = overlay_font(16)
+    for index, candidate in enumerate(candidates):
+        row = index // columns
+        column = index % columns
+        x = margin + column * (thumb_w + gap)
+        y = margin + row * (thumb_h + label_h + gap)
+        tile_path = out_dir / str(candidate["review_tile"])
+        with Image.open(tile_path) as tile_image:
+            tile = contact_sheet_visual_tile(tile_image.convert("RGB"))
+        scale = min(thumb_w / max(1, tile.width), thumb_h / max(1, tile.height), 1.0)
+        resized = tile.resize((max(1, round(tile.width * scale)), max(1, round(tile.height * scale))))
+        draw.rectangle([x, y, x + thumb_w - 1, y + thumb_h + label_h - 1], outline=(190, 196, 205), width=1)
+        draw.text(
+            (x + 8, y + 8),
+            contact_sheet_label_text(candidate),
+            fill=(0, 0, 0),
+            font=font,
+        )
+        image_x = x + (thumb_w - resized.width) // 2
+        image_y = y + label_h + (thumb_h - resized.height) // 2
+        sheet.paste(resized, (image_x, image_y))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(path)
+
+
+def contact_sheet_label_text(candidate: dict[str, Any]) -> str:
+    return f"{candidate.get('contact_sheet_label', '?')} {candidate.get('box_id', '?')}"
+
+
+def contact_sheet_visual_tile(tile: Image.Image) -> Image.Image:
+    return tile.crop(contact_sheet_visual_crop_box(tile.width, tile.height))
+
+
+def contact_sheet_visual_crop_box(width: int, height: int) -> tuple[int, int, int, int]:
+    top_text = 54
+    bottom_text = 44
+    if height <= top_text + bottom_text + 24:
+        return (0, 0, width, height)
+    return (0, top_text, width, height - bottom_text)
+
+
+
+def build_ai_review_payload(
+    *,
+    schema: str,
+    source: Any,
+    rows: list[Any],
+    decisions: dict[str, Any],
+    limit: int,
+    key_field: str,
+    tile_field: str,
+    policy: str,
+) -> dict[str, Any]:
+    candidates = [row for row in rows[:limit] if isinstance(row, dict)]
+    candidate_keys: list[str] = []
+    for row in candidates:
+        key = str(row.get(key_field) or "").strip()
+        tile = str(row.get(tile_field) or "").strip()
+        if not key:
+            raise ValueError(f"AI review candidate missing {key_field}")
+        if not tile:
+            raise ValueError(f"AI review candidate {key} missing {tile_field}")
+        candidate_keys.append(key)
+
+    raw_decisions = decisions.get("decisions")
+    if not isinstance(raw_decisions, list):
+        raise ValueError("AI review decisions JSON must contain a decisions list")
+
+    by_key: dict[str, dict[str, Any]] = {}
+    for decision in raw_decisions:
+        if not isinstance(decision, dict):
+            raise ValueError("AI review decision rows must be JSON objects")
+        key = str(decision.get(key_field) or "").strip()
+        if not key:
+            raise ValueError(f"AI review decision missing {key_field}")
+        if key in by_key:
+            raise ValueError(f"Duplicate AI review decision for {key}")
+        by_key[key] = decision
+
+    extra = sorted(set(by_key) - set(candidate_keys))
+    if extra:
+        raise ValueError(f"AI review decisions include candidates outside the top-{limit}: {extra}")
+    missing = [key for key in candidate_keys if key not in by_key]
+    if missing:
+        raise ValueError(f"AI review decisions missing top-{limit} candidates: {missing}")
+
+    normalized: list[dict[str, Any]] = []
+    for rank, row in enumerate(candidates, start=1):
+        key = str(row.get(key_field) or "").strip()
+        decision = by_key[key]
+        action_required = decision.get("action_required")
+        if not isinstance(action_required, bool):
+            raise ValueError(f"AI review decision {key} must use boolean action_required")
+        verdict = str(decision.get("verdict") or "").strip()
+        if not verdict:
+            raise ValueError(f"AI review decision {key} missing verdict")
+        normalized.append(
+            {
+                "candidate_rank": rank,
+                key_field: key,
+                "review_tile": row.get(tile_field),
+                "bbox": row.get("bbox"),
+                "verdict": verdict,
+                "action_required": action_required,
+                "proposed_fix": str(decision.get("proposed_fix") or "none"),
+                "result": str(decision.get("result") or "not_applied"),
+                "reason": str(decision.get("reason") or ""),
+                "algorithmic_suggestion": row.get("suggestion", ""),
+            }
+        )
+
+    return {
+        "schema": schema,
+        "source": str(source or "codex_gpt_vlm"),
+        "candidate_policy": policy,
+        "candidate_limit": limit,
+        "reviewed_candidate_count": len(candidates),
+        "ignored_candidate_count": max(0, len(rows) - len(candidates)),
+        "decisions": normalized,
+    }
+
+
+def refresh_quality_with_ai_review(
+    out_dir: Path,
+    *,
+    asset_review: dict[str, Any] | None = None,
+) -> None:
+    quality_path = out_dir / "quality_report.json"
+    if not quality_path.is_file():
+        return
+    quality = read_json(quality_path)
+    if asset_review is None:
+        asset_review = load_asset_ai_review(out_dir)
+
+    asset_rows = quality.get("asset_integrity_review")
+    if isinstance(asset_rows, list):
+        asset_split = apply_asset_ai_review_rows(asset_rows, asset_review, limit=ASSET_AI_REVIEW_LIMIT)
+        quality.update(asset_split)
+
+    write_json(quality_path, quality)
+    write_quality_summary(out_dir, quality)
+    if (out_dir / "report.html").is_file():
+        write_report(out_dir)
+
+
+def load_asset_ai_review(out_dir: Path) -> dict[str, Any] | None:
+    path = out_dir / "asset_ai_review.json"
+    if not path.is_file():
+        return None
+    try:
+        payload = read_json(path)
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def apply_asset_ai_review_rows(
+    asset_rows: list[dict[str, Any]],
+    ai_review: dict[str, Any] | None,
+    limit: int = ASSET_AI_REVIEW_LIMIT,
+) -> dict[str, Any]:
+    candidates = [row for row in asset_rows[:limit] if isinstance(row, dict)]
+    ignored_count = max(0, len(asset_rows) - len(candidates))
+    decisions: dict[str, dict[str, Any]] = {}
+    if isinstance(ai_review, dict) and isinstance(ai_review.get("decisions"), list):
+        for decision in ai_review["decisions"]:
+            if not isinstance(decision, dict):
+                continue
+            box_id = str(decision.get("box_id") or "").strip()
+            if not box_id:
+                continue
+            decisions[box_id] = {
+                "box_id": box_id,
+                "verdict": decision.get("verdict", "unknown"),
+                "action_required": bool(decision.get("action_required")),
+                "proposed_fix": decision.get("proposed_fix", "none"),
+                "result": decision.get("result", "not_applied"),
+                "reason": decision.get("reason", ""),
+            }
+
+    action_required: list[dict[str, Any]] = []
+    accepted: list[dict[str, Any]] = []
+    reviewed_rows: list[dict[str, Any]] = []
+    for row in candidates:
+        box_id = str(row.get("box_id") or "")
+        ai = decisions.get(
+            box_id,
+            {
+                "box_id": box_id,
+                "verdict": "not_reviewed_by_ai",
+                "action_required": False,
+                "proposed_fix": "none",
+                "result": "candidate_only",
+                "reason": "No AI decision was supplied for this top-10 asset candidate.",
+            },
+        )
+        merged = dict(row)
+        merged["ai_review"] = ai
+        reviewed_rows.append(merged)
+        if ai.get("action_required"):
+            action_required.append(merged)
+        elif ai.get("verdict") != "not_reviewed_by_ai":
+            accepted.append(merged)
+
+    has_decisions = isinstance(ai_review, dict) and isinstance(ai_review.get("decisions"), list)
+    summary = {
+        "schema": "happyfigure.edit.asset_ai_review_summary.v1",
+        "source": ai_review.get("source", "none") if isinstance(ai_review, dict) else "none",
+        "status": "reviewed" if has_decisions else "missing_ai_review",
+        "reviewed_candidate_count": len(candidates),
+        "ignored_candidate_count": ignored_count,
+        "action_required_count": len(action_required),
+        "accepted_count": len(accepted),
+        "policy": "Only top-10 algorithmic asset candidates are eligible for AI gating in this pass.",
+    }
+    return {
+        "asset_integrity_review": reviewed_rows + asset_rows[limit:],
+        "asset_ai_review_summary": summary,
+        "asset_action_required": action_required,
+        "asset_accepted": accepted,
+    }
+
+
+def asset_integrity_row(
+    out_dir: Path,
+    raw_diff: Image.Image,
+    component: dict[str, Any],
+    *,
+    text_baselines: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     box_id = str(component.get("box_id") or "").strip()
     bbox = component.get("bbox")
     if not box_id or not (
@@ -1312,7 +1813,19 @@ def asset_integrity_row(out_dir: Path, raw_diff: Image.Image, component: dict[st
 
     risk_sides: list[str] = []
     side_details: dict[str, Any] = {}
+    internal_risks: list[dict[str, Any]] = []
     risk_score = 0
+    text_hits = text_baselines_inside_bbox(bbox, text_baselines or [])
+    if text_hits:
+        risk_score += 8
+        internal_risks.append(
+            {
+                "type": "declared_text_inside_asset_bbox",
+                "count": len(text_hits),
+                "labels": [hit.get("text", "") for hit in text_hits[:5]],
+                "reason": "editable SVG text baseline falls inside this asset bbox",
+            }
+        )
     for side in ("left", "right", "top", "bottom"):
         values = edge_diff_values(raw_diff, bbox, side, 24)
         numeric = [value for value in values if value is not None]
@@ -1323,21 +1836,15 @@ def asset_integrity_row(out_dir: Path, raw_diff: Image.Image, component: dict[st
         side_risk = False
         reasons: list[str] = []
         if alpha_fraction >= 0.2:
-            side_risk = True
-            risk_score += 3
-            reasons.append("foreground alpha touches crop edge")
+            reasons.append("foreground alpha touches crop edge; supporting signal only")
         elif alpha_fraction >= 0.03 and max_diff >= 48:
-            side_risk = True
-            risk_score += 2
-            reasons.append("thin foreground edge plus outside diff")
+            reasons.append("thin foreground edge near outside diff; supporting signal only")
         if len(high_values) >= 3 and (max_diff >= 60 or high_run >= 2):
             side_risk = True
-            risk_score += 2
-            reasons.append("raw diff continues outside bbox")
+            risk_score += 3 if alpha_fraction >= 0.03 else 2
+            reasons.append("raw diff continues outside crop bbox")
         elif max_diff >= 128:
-            side_risk = True
-            risk_score += 1
-            reasons.append("strong one-pixel outside edge near bbox")
+            reasons.append("strong single-pixel outside edge ignored as non-actionable noise")
         if side_risk:
             risk_sides.append(side)
         side_details[side] = {
@@ -1348,15 +1855,15 @@ def asset_integrity_row(out_dir: Path, raw_diff: Image.Image, component: dict[st
             "reasons": reasons,
         }
 
-    if not risk_sides:
+    if not risk_sides and not internal_risks:
         return None
 
     risk_level = "high" if risk_score >= 6 else "medium"
     strategy = component.get("asset_strategy")
     suggestion = (
-        "suspected incomplete crop_nobg or missing icon/card background; inspect original bbox context and expand bbox or split SVG card + foreground icon."
+        "suspected crop_nobg boundary issue; inspect whether the foreground is clipped or the crop includes neighboring text/objects. Background/alpha edge differences alone are not actionable."
         if strategy == "crop_nobg"
-        else "suspected incomplete crop; inspect original bbox context and expand crop if the raster region is cut off."
+        else "suspected crop boundary issue; inspect whether the raster region is clipped or includes neighboring text/objects."
     )
     return {
         "box_id": box_id,
@@ -1366,9 +1873,10 @@ def asset_integrity_row(out_dir: Path, raw_diff: Image.Image, component: dict[st
         "asset_path": f"assets/{safe_filename(box_id)}.png",
         "risk_level": risk_level,
         "risk_score": risk_score,
-        "priority": 3 if risk_level == "high" else 2,
+        "priority": 4 if internal_risks else (3 if risk_level == "high" else 2),
         "risk_sides": risk_sides,
         "side_details": side_details,
+        "internal_risks": internal_risks,
         "suggestion": suggestion,
     }
 
@@ -1383,6 +1891,61 @@ def longest_high_run(values: list[float | None], threshold: float) -> int:
         else:
             current = 0
     return best
+
+
+def svg_text_baseline_points(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError:
+        return []
+    points: list[dict[str, Any]] = []
+    for element in root.iter():
+        if local_name(element.tag) != "text":
+            continue
+        parent_x = parse_svg_number(element.attrib.get("x"))
+        current_y = parse_svg_number(element.attrib.get("y")) or 0.0
+        for child in element:
+            if local_name(child.tag) != "tspan":
+                continue
+            x = parse_svg_number(child.attrib.get("x"))
+            if x is None:
+                x = parent_x
+            if x is None:
+                continue
+            dy = parse_svg_number(child.attrib.get("dy"))
+            if dy is not None:
+                current_y += dy
+            text = "".join(child.itertext()).strip()
+            points.append({"x": x, "y": current_y, "text": text})
+    return points
+
+
+def text_baselines_inside_bbox(bbox: list[int], points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    x, y, w, h = bbox
+    right = x + w
+    bottom = y + h
+    hits: list[dict[str, Any]] = []
+    for point in points:
+        px = point.get("x")
+        py = point.get("y")
+        if isinstance(px, (int, float)) and isinstance(py, (int, float)) and x <= px <= right and y <= py <= bottom:
+            hits.append(point)
+    return hits
+
+
+def parse_svg_number(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace("px", ""))
+    except ValueError:
+        return None
+
+
+def local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
 
 def write_asset_review_tile(
@@ -1501,140 +2064,6 @@ def connected_diff_regions(diff: Image.Image, components: list[dict[str, Any]]) 
 
     rows.sort(key=lambda item: (item["priority"], item["area"], item["mean_abs_diff"]), reverse=True)
     return rows[:50]
-
-
-def write_review_tiles(
-    out_dir: Path,
-    original: Image.Image,
-    rendered: Image.Image,
-    diff: Image.Image,
-    diff_regions: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    review_dir = out_dir / "review_tiles"
-    if review_dir.exists():
-        shutil.rmtree(review_dir)
-    review_dir.mkdir(parents=True, exist_ok=True)
-    selected = select_review_regions(diff_regions)
-    rows: list[dict[str, Any]] = []
-    for index, region in enumerate(selected, start=1):
-        bbox = region.get("bbox")
-        if not (
-            isinstance(bbox, list)
-            and len(bbox) == 4
-            and all(isinstance(value, int) for value in bbox)
-        ):
-            continue
-        tile_path = review_dir / f"review_{index:02d}.png"
-        write_review_tile(tile_path, original, rendered, diff, bbox, str(region.get("suggestion") or "review"))
-        region["review_tile"] = rel(out_dir, tile_path)
-        rows.append(
-            {
-                "path": rel(out_dir, tile_path),
-                "bbox": bbox,
-                "area": region.get("area"),
-                "priority": region.get("priority"),
-                "coverage_status": region.get("coverage_status"),
-                "suggestion": region.get("suggestion"),
-            }
-        )
-    return rows
-
-
-def select_review_regions(diff_regions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    buckets = [
-        (
-            [row for row in diff_regions if isinstance(row, dict) and str(row.get("suggestion", "")).startswith("crop_boundary_check")],
-            3,
-        ),
-        (
-            [row for row in diff_regions if isinstance(row, dict) and row.get("coverage_status") == "weakly_covered"],
-            5,
-        ),
-        (
-            [row for row in diff_regions if isinstance(row, dict) and row.get("coverage_status") == "unassigned"],
-            3,
-        ),
-    ]
-    selected: list[dict[str, Any]] = []
-    seen: set[tuple[int, int, int, int]] = set()
-    for bucket, max_take in buckets:
-        taken = 0
-        for row in bucket:
-            bbox = row.get("bbox")
-            if not (
-                isinstance(bbox, list)
-                and len(bbox) == 4
-                and all(isinstance(value, int) for value in bbox)
-            ):
-                continue
-            key = tuple(bbox)
-            if key in seen:
-                continue
-            seen.add(key)
-            selected.append(row)
-            taken += 1
-            if len(selected) >= 5:
-                return selected
-            if taken >= max_take:
-                break
-    for row in diff_regions:
-        bbox = row.get("bbox") if isinstance(row, dict) else None
-        if not (
-            isinstance(bbox, list)
-            and len(bbox) == 4
-            and all(isinstance(value, int) for value in bbox)
-        ):
-            continue
-        key = tuple(bbox)
-        if key in seen:
-            continue
-        seen.add(key)
-        selected.append(row)
-        if len(selected) >= 5:
-            break
-    return selected
-
-
-def write_review_tile(
-    path: Path,
-    original: Image.Image,
-    rendered: Image.Image,
-    diff: Image.Image,
-    bbox: list[int],
-    suggestion: str,
-) -> None:
-    x, y, w, h = bbox
-    pad = 24
-    left = max(0, x - pad)
-    top = max(0, y - pad)
-    right = min(original.width, x + w + pad)
-    bottom = min(original.height, y + h + pad)
-    crop_box = (left, top, right, bottom)
-    crops = [
-        ("original", original.crop(crop_box)),
-        ("rendered", rendered.crop(crop_box)),
-        ("diff x4", diff.crop(crop_box)),
-    ]
-    panels: list[Image.Image] = []
-    for title, image in crops:
-        scale = min(1.0, 360 / max(1, image.width))
-        resized = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
-        panel = Image.new("RGB", (resized.width, resized.height + 54), "white")
-        draw = ImageDraw.Draw(panel)
-        draw.text((8, 8), title, fill=(0, 0, 0))
-        draw.text((8, 28), f"bbox={bbox}", fill=(80, 80, 80))
-        panel.paste(resized, (0, 54))
-        panels.append(panel)
-    width = sum(panel.width for panel in panels) + 18 * (len(panels) - 1)
-    height = max(panel.height for panel in panels) + 44
-    sheet = Image.new("RGB", (width, height), "white")
-    draw = ImageDraw.Draw(sheet)
-    draw.text((8, height - 34), suggestion[:180], fill=(0, 0, 0))
-    offset = 0
-    for panel in panels:
-        sheet.paste(panel, (offset, 0))
-        offset += panel.width + 18
-    sheet.save(path)
 
 
 def annotate_diff_region(

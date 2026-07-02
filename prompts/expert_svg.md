@@ -6,6 +6,10 @@
 - SVG 根节点必须使用原图尺寸的 `viewBox`、`width`、`height`。
 - 主要文字必须尽量保持为可编辑 `<text>` / `<tspan>`。
 - 模块框、箭头、面板、标签和简单符号必须尽量使用 SVG primitive。
+- 小图标、logo、pictogram、文档符号、UI glyph、头像、徽章、缩略小图、复杂小图示，默认必须用截图资产表示。
+- SVG 只用于大结构：边框、面板、箭头、连接线、分隔线、表格线、标签文字，以及极简单的圆、矩形、基础多边形。
+- 禁止把已经识别的小 icon 转成可编辑 SVG 来避免 `crop_nobg` 自动扩边吃进标签；正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
+- 图标截图必须完整、紧凑，并尽量不含标签；标签应拆成独立可编辑文字。
 - 只允许使用证据包明确允许的本地 assets 路径。
 - 禁止外部 URL、绝对路径、`file://`、base64、`<style>`、filter、mask、clipPath、foreignObject、textPath、symbol、use。
 
