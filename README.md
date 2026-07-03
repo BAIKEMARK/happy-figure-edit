@@ -54,11 +54,12 @@ Codex 会按 `SKILL.md` 的流程执行:
 
 1. 读取原图和画布尺寸。
 2. 运行脚本生成运行目录、基础证据和保守兜底产物。
-3. 由 agent 目视拆解图中元素，写入 `expert_response.json`。
-4. 用脚本校验 JSON、生成 `output.svg`、裁剪资产和视觉差异报告。
-5. 运行 `asset-ai-review --prepare`，先看原图和 `asset_review_top10_contact.png`，只修 `asset_action_required`。
-6. Asset Review 通过后，再看 `rendered.png`、`diff.png`、`quality_summary.txt` 做整体视觉确认。
-7. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
+3. 必须运行 SAM3 识别 icon 候选，生成 `sam3/sam_icon_crops.json`。
+4. 由 agent 结合 SAM3 候选和原图目视拆解元素，写入 `expert_response.json`。
+5. 用脚本校验 JSON、合并 SAM3 icon 候选、生成 `output.svg`、裁剪资产和视觉差异报告。
+6. 运行 `asset-ai-review --prepare`，先看原图和 `asset_review_top10_contact.png`，只修 `asset_action_required`。
+7. Asset Review 通过后，再看 `rendered.png`、`diff.png`、`quality_summary.txt` 做整体视觉确认。
+8. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
 
 ## 手动运行流程
 
@@ -98,13 +99,14 @@ outputs/example_work/expert_response.json
 .venv/bin/python outputs/example_work/build_expert_response.py
 ```
 
-可选:如果当前 `.venv` 已安装 SAM3 依赖,并且 `.local/drawai_runtime` 下能找到
-`models/sam3/sam3.pt` 和 `models/sam3/bpe_simple_vocab_16e6.txt.gz`,可以先用 SAM3
-识别 icon 候选。脚本会写出 `sam_regions.json`、调试用的 `sam_overlay.png` 和
-`sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。
-后续 `apply-response` 会自动读取 `outputs/example_work/sam3/sam_icon_crops.json`,
-把这些 icon 候选并入最终 `element_analysis.elements`,因此正常检查只看统一的
-`outputs/example_work/element_overlay.png`,不用单独把 `sam_overlay.png` 当作流程关卡。
+必须先用 SAM3 识别 icon 候选。当前 `.venv` 需要可用 SAM3 依赖，并且
+`.local/drawai_runtime` 下要能找到 `models/sam3/sam3.pt` 和
+`models/sam3/bpe_simple_vocab_16e6.txt.gz`。脚本会写出 `sam_regions.json`、调试用的
+`sam_overlay.png` 和 `sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成
+`crop_nobg` 图像资产候选。后续 `apply-response` 会强制读取
+`outputs/example_work/sam3/sam_icon_crops.json`,把这些 icon 候选并入最终
+`element_analysis.elements`,因此正常检查只看统一的 `outputs/example_work/element_overlay.png`,
+不用单独把 `sam_overlay.png` 当作流程关卡。
 
 ```bash
 .venv/bin/python scripts/sam_segment.py \
@@ -117,6 +119,8 @@ outputs/example_work/expert_response.json
 分别填写 `darwin`、`linux`、`windows` 下的 runtime 路径、Python 路径和 device;
 默认示例使用当前项目的 `.venv` 和 `.local/drawai_runtime`。也可以直接用
 `--sam3-runtime-root`、`--device`、`--prompts` 覆盖配置。
+如果 SAM3 没检测到 icon，`sam_icon_crops.json` 也必须存在，只是 `elements` 为空;
+如果这个文件缺失，`apply-response` 会直接失败。
 
 应用 expert response:
 
@@ -181,7 +185,8 @@ outputs/example_work/expert_response.json
 ├── assets/
 │   └── report_template.html # 报告模板
 ├── scripts/
-│   └── run_expert_mvp.py    # 主入口: 准备运行目录 / 应用 expert response / 打包交付
+│   ├── run_expert_mvp.py    # 主入口: 准备运行目录 / 应用 expert response / 打包交付
+│   └── sam_segment.py       # 必选 SAM3 icon 候选识别
 ├── prompts/                 # expert_response 和 SVG 规则提示
 └── _vendor/                 # 内置 SVG 到 PPTX 转换器
 ```

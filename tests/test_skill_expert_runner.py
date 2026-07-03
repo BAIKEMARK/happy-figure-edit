@@ -18,6 +18,19 @@ SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
 
 
 class SkillExpertRunnerTest(unittest.TestCase):
+    def write_empty_sam3_icon_crops(self, out_dir: Path) -> None:
+        sam3_dir = out_dir / "sam3"
+        sam3_dir.mkdir()
+        (sam3_dir / "sam_icon_crops.json").write_text(
+            json.dumps(
+                {
+                    "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                    "elements": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
     def assert_openable_pptx_without_repair_prone_minimal_package(self, path: Path) -> None:
         presentation = Presentation(str(path))
         self.assertEqual(len(presentation.slides), 1)
@@ -54,10 +67,14 @@ class SkillExpertRunnerTest(unittest.TestCase):
             "Keep the shell working directory at the directory containing this `SKILL.md`",
             "Do not `cd` into `outputs/<image-stem>_work`",
             "Do not inspect `scripts/`, `_vendor/`, or converter source during a normal reconstruction",
+            ".venv/bin/python scripts/sam_segment.py",
+            "Run required SAM3 icon detection",
+            "Missing `sam_icon_crops.json` is a hard",
             ".venv/bin/python outputs/<image-stem>_work/build_expert_response.py",
             "Re-run `apply-response` from the skill root",
         ]:
             self.assertIn(required, skill)
+        self.assertNotIn("Optional SAM3", skill)
 
     def test_expert_runner_generates_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -204,6 +221,53 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertTrue((out_dir / "quality_report.json").exists())
             self.assertTrue((out_dir / "quality_summary.txt").exists())
 
+    def test_apply_response_requires_sam3_icon_crops_before_expert_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (120, 80), "white").save(image_path)
+            out_dir = root / "run"
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)],
+                check=True,
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "Simple response without required SAM3 evidence.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "bbox": [5, 5, 40, 12],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                        "notes": ["SAM3 is required before apply-response."],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("sam3/sam_icon_crops.json", result.stderr + result.stdout)
+
     def test_package_run_preserves_report_dependencies_without_duplicate_renamed_copies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -251,6 +315,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -422,6 +487,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -529,6 +595,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -601,6 +668,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -658,6 +726,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -724,6 +793,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -785,6 +855,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -840,6 +911,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -904,6 +976,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -964,6 +1037,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             result = subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 text=True,
@@ -1025,6 +1099,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -1102,6 +1177,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
                 check=True,
@@ -1162,6 +1238,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            self.write_empty_sam3_icon_crops(out_dir)
             subprocess.run(
                 [
                     sys.executable,
@@ -1590,6 +1667,10 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
     def test_readme_quick_workflow_requires_asset_review_before_global_diff(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("必须运行 SAM3", readme)
+        self.assertIn("sam3/sam_icon_crops.json", readme)
+        self.assertIn("apply-response` 会直接失败", readme)
+        self.assertNotIn("可选:如果当前 `.venv` 已安装 SAM3", readme)
         asset_review_index = readme.index("运行 `asset-ai-review --prepare`")
         global_diff_index = readme.index("再看 `rendered.png`、`diff.png`")
         self.assertLess(asset_review_index, global_diff_index)

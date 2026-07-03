@@ -35,7 +35,7 @@ Execution discipline:
 
 - Keep the shell working directory at the directory containing this `SKILL.md` for every runner command.
 - Do not `cd` into `outputs/<image-stem>_work` and then repair relative paths by trial and error.
-- Use only `.venv/bin/python scripts/run_expert_mvp.py ...` from the skill root for normal commands.
+- Use only `.venv/bin/python scripts/run_expert_mvp.py ...` and `.venv/bin/python scripts/sam_segment.py ...` from the skill root for normal commands.
 - Do not inspect `scripts/`, `_vendor/`, or converter source during a normal reconstruction. Read source code only when a runner command fails or the user asks to debug the skill itself.
 - If a temporary helper script is useful for writing `expert_response.json`, put it under `outputs/<image-stem>_work/`, but execute it from the skill root, for example `.venv/bin/python outputs/<image-stem>_work/build_expert_response.py`. Do not package helper scripts as deliverables.
 
@@ -58,18 +58,32 @@ Execution discipline:
    - Do not open the initial baseline `element_overlay.png` when it only shows the conservative full-canvas fallback. Use the original image for decomposition.
    - Do not read runner or converter implementation files unless the normal workflow errors.
 
-3. Decompose the figure by eye:
+3. Run required SAM3 icon detection:
+
+   ```bash
+   .venv/bin/python scripts/sam_segment.py \
+     --image <absolute-image-path> \
+     --out-dir outputs/<image-stem>_work/sam3 \
+     --prompts icon
+   ```
+
+   This must write `outputs/<image-stem>_work/sam3/sam_icon_crops.json` before
+   `apply-response`. If SAM3 finds no icon candidates, the file should still
+   exist with an empty `elements` list. Missing `sam_icon_crops.json` is a hard
+   workflow error, not an optional shortcut.
+
+4. Decompose the figure by eye:
 
    - Identify titles, labels, section containers, panels, tables, axes, nodes, arrows, legends, callouts, icons, logos, screenshots, photos, heatmaps, and dense plots.
    - Follow `prompts/expert_structure.md` as the single source of truth for `svg_self_draw` vs raster asset decisions.
    - Split complex visual glyphs, miniature diagrams, screenshots, dense plots, and other high-entropy local units into their own `crop` or `crop_nobg` elements.
-   - Optional SAM3 `sam_icon_crops.json` can replace manual icon recognition: during `apply-response`, detected icon candidates under `outputs/<image-stem>_work/sam3/sam_icon_crops.json` are merged into `element_analysis.elements` as `crop_nobg` image assets and appear in the regenerated `element_overlay.png`. Treat `sam_overlay.png` as a debug artifact, not a normal review gate. VLM/agent should only supplement missed icons; supplemental icons must also use `crop` or `crop_nobg`, not `svg_self_draw`. The expert still decides final boundaries and handles labels/text separately.
+   - Required SAM3 `sam_icon_crops.json` is the first-pass icon detector: during `apply-response`, detected icon candidates under `outputs/<image-stem>_work/sam3/sam_icon_crops.json` are merged into `element_analysis.elements` as `crop_nobg` image assets and appear in the regenerated `element_overlay.png`. Treat `sam_overlay.png` as a debug artifact, not a normal review gate. VLM/agent should only supplement missed icons; supplemental icons must also use `crop` or `crop_nobg`, not `svg_self_draw`. The expert still decides final boundaries and handles labels/text separately.
    - Estimate each element bbox as integer pixels `[x, y, w, h]` in the original canvas coordinate system.
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable whenever they can be faithfully redrawn.
 
-4. Write `outputs/<image-stem>_work/expert_response.json` manually using the schema below. The SVG must reference cropped rasters as `assets/<box_id>.png`; `apply-response` creates those files from the element bbox.
+5. Write `outputs/<image-stem>_work/expert_response.json` manually using the schema below. The SVG must reference cropped rasters as `assets/<box_id>.png`; `apply-response` creates those files from the element bbox.
 
-5. Apply and review SVG:
+6. Apply and review SVG:
 
    ```bash
    .venv/bin/python scripts/run_expert_mvp.py apply-response \
@@ -77,13 +91,14 @@ Execution discipline:
      --response outputs/<image-stem>_work/expert_response.json
    ```
 
-   During `apply-response`, the runner materializes assets, validates `output.svg`,
+   During `apply-response`, the runner first requires and reads
+   `sam3/sam_icon_crops.json`, then materializes assets, validates `output.svg`,
    renders it to `rendered.png`, computes `diff.png`, writes Asset Review tiles, and
    performs one deterministic `crop_nobg` boundary repair pass. It does not
    generate PPTX. Iterate on SVG quality first; PPTX export happens only in
    `package-run` after the final SVG review is acceptable.
 
-6. Run Asset Review before global visual review:
+7. Run Asset Review before global visual review:
 
    - First review gate: Asset Review top 10. Do this before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt` for global visual quality.
    - Asset Review top 10 must go through AI/VLM 二次判定. Treat the runner output as a shortlist of crops to inspect, not as final proof that every listed crop is wrong.
@@ -125,7 +140,7 @@ Execution discipline:
    - Re-run `apply-response` from the skill root after each `expert_response.json` update. Do not run commands from inside the work directory.
    - Offline eval can be used while developing this skill, but normal runs must not require known answers or user-provided labels. Never present a replay of user feedback as autonomous AI/VLM validation.
 
-7. Package the run for delivery instead of manually copying selected files:
+8. Package the run for delivery instead of manually copying selected files:
 
    ```bash
    .venv/bin/python scripts/run_expert_mvp.py package-run \
@@ -201,6 +216,6 @@ Validation constraints:
 
 ## Mainline Boundaries
 
-Use only `scripts/run_expert_mvp.py`, `scripts/run_expert_mvp.py apply-response`, `scripts/run_expert_mvp.py asset-ai-review`, and `scripts/run_expert_mvp.py package-run` for normal reconstruction and delivery.
+Use only `scripts/run_expert_mvp.py`, `scripts/sam_segment.py`, `scripts/run_expert_mvp.py apply-response`, `scripts/run_expert_mvp.py asset-ai-review`, and `scripts/run_expert_mvp.py package-run` for normal reconstruction and delivery.
 
 Do not describe fallback outputs as final high-quality editable reconstructions.

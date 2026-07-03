@@ -440,7 +440,11 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
 def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
     path = out_dir / "sam3" / "sam_icon_crops.json"
     if not path.is_file():
-        return 0
+        raise FileNotFoundError(
+            "apply-response requires SAM3 icon detection results before expert reconstruction: "
+            f"missing {path.relative_to(out_dir)}. Run `scripts/sam_segment.py --image <image> "
+            f"--out-dir {path.parent.relative_to(out_dir)} --prompts icon` first."
+        )
     payload = read_json(path)
     if payload.get("schema") != "happyfigure.edit.sam3_icon_crops.v1":
         raise ValueError(f"Unexpected SAM3 icon crops schema: {payload.get('schema')!r}")
