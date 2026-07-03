@@ -1,13 +1,13 @@
 {
   "sam3_runtime_root": {
-    "darwin": "/Users/zdl/project/drawai/.local/drawai_runtime",
-    "linux": "/opt/drawai/.local/drawai_runtime",
-    "windows": "C:/drawai/.local/drawai_runtime"
+    "darwin": ".local/drawai_runtime",
+    "linux": ".local/drawai_runtime",
+    "windows": ".local/drawai_runtime"
   },
   "python": {
-    "darwin": "/Users/zdl/project/drawai/.local/drawai_runtime/.venv/bin/python",
-    "linux": "/opt/drawai/.local/drawai_runtime/.venv/bin/python",
-    "windows": "C:/drawai/.local/drawai_runtime/.venv/Scripts/python.exe"
+    "darwin": ".venv/bin/python",
+    "linux": ".venv/bin/python",
+    "windows": ".venv/Scripts/python.exe"
   },
   "device": {
     "darwin": "cpu",

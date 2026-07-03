@@ -92,8 +92,8 @@ class SamSegmentConfigTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError) as ctx:
                 paths.validate()
 
-        self.assertIn("source/sam3/sam3", str(ctx.exception))
         self.assertIn("models/sam3/sam3.pt", str(ctx.exception))
+        self.assertIn("models/sam3/bpe_simple_vocab_16e6.txt.gz", str(ctx.exception))
 
 
 class SamSegmentGeometryTests(unittest.TestCase):
@@ -120,6 +120,32 @@ class SamSegmentGeometryTests(unittest.TestCase):
         merged_region = next(region for region in merged if region["bbox"] == [0, 0, 14, 10])
         self.assertEqual(merged_region["id"], "icon_001")
         self.assertAlmostEqual(merged_region["area_ratio"], 0.14)
+
+    def test_build_icon_crop_elements_outputs_crop_nobg_expert_candidates(self) -> None:
+        module = load_sam_segment()
+        result = module["build_icon_crop_elements"](
+            [
+                {"id": "icon_001", "prompt_id": "icon", "score": 0.75, "bbox": [10, 20, 40, 55]},
+                {"id": "picture_001", "prompt_id": "picture", "score": 0.95, "bbox": [0, 0, 5, 5]},
+            ]
+        )
+
+        self.assertEqual(result["schema"], "happyfigure.edit.sam3_icon_crops.v1")
+        self.assertEqual(
+            result["elements"],
+            [
+                {
+                    "box_id": "SAM_ICON_001",
+                    "kind": "icon",
+                    "bbox": [10, 20, 30, 35],
+                    "asset_strategy": "crop_nobg",
+                    "source": "sam3",
+                    "sam3_region_id": "icon_001",
+                    "score": 0.75,
+                    "notes": "SAM3 icon detection; keep as cropped image asset, not SVG line art.",
+                }
+            ],
+        )
 
 
 if __name__ == "__main__":

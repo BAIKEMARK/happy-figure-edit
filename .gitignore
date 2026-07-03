@@ -13,3 +13,4 @@ output/
 tmp/
 runs/
 config/sam3_runtime.json
+.local/

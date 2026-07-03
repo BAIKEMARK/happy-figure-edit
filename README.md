@@ -98,20 +98,23 @@ outputs/example_work/expert_response.json
 .venv/bin/python outputs/example_work/build_expert_response.py
 ```
 
-可选:如果本机已经配置了 drawai 的 SAM3 runtime,可以先用 SAM3 找 icon/图片等候选框,
-再把 `sam_regions.json` 和 `sam_overlay.png` 当作手写 `expert_response.json` 的 bbox 参考。
-它只是拆图辅助,不会替代 agent 对元素策略和边界的判断。
+可选:如果当前 `.venv` 已安装 SAM3 依赖,并且 `.local/drawai_runtime` 下能找到
+`models/sam3/sam3.pt` 和 `models/sam3/bpe_simple_vocab_16e6.txt.gz`,可以先用 SAM3
+识别 icon 候选。脚本会写出 `sam_regions.json`、`sam_overlay.png` 和
+`sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选,
+用于替代手工图标识别,避免把小图标重画成 SVG 线稿。
 
 ```bash
-/Users/zdl/project/drawai/.local/drawai_runtime/.venv/bin/python scripts/sam_segment.py \
+.venv/bin/python scripts/sam_segment.py \
   --image /path/to/input.png \
   --out-dir outputs/example_work/sam3 \
   --prompts icon
 ```
 
 跨平台配置从 `config/sam3_runtime.example.json` 复制为 `config/sam3_runtime.json`,
-分别填写 `darwin`、`linux`、`windows` 下的 runtime 路径、Python 路径和 device。
-也可以直接用 `--sam3-runtime-root`、`--device`、`--prompts` 覆盖配置。
+分别填写 `darwin`、`linux`、`windows` 下的 runtime 路径、Python 路径和 device;
+默认示例使用当前项目的 `.venv` 和 `.local/drawai_runtime`。也可以直接用
+`--sam3-runtime-root`、`--device`、`--prompts` 覆盖配置。
 
 应用 expert response:
 

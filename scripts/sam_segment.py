@@ -13,8 +13,9 @@ torch + sam3 + cv2 installed:
     /Users/zdl/project/drawai/.local/drawai_runtime/.venv/bin/python \
         scripts/sam_segment.py --image <path> --out-dir <dir>
 
-The SAM3 source, checkpoint, and BPE live inside the drawai runtime tree and
-are located automatically (override with --sam3-runtime-root).
+The SAM3 checkpoint and BPE are read from a local runtime tree.  The current
+project can use `.local/drawai_runtime` (or any path passed via
+--sam3-runtime-root) while running in this repository's `.venv`.
 """
 from __future__ import annotations
 
@@ -77,7 +78,7 @@ class Sam3Paths:
         return self.runtime_root / "models" / "sam3" / "bpe_simple_vocab_16e6.txt.gz"
 
     def validate(self) -> None:
-        missing = [p for p in (self.source_dir, self.checkpoint, self.bpe) if not p.exists()]
+        missing = [p for p in (self.checkpoint, self.bpe) if not p.exists()]
         if missing:
             detail = "\n".join(str(p) for p in missing)
             raise FileNotFoundError(f"SAM3 runtime is missing required files:\n{detail}")
@@ -356,6 +357,31 @@ def run_segmentation(
     }
 
 
+def build_icon_crop_elements(regions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Convert SAM3 icon regions into expert-response crop element candidates."""
+    elements = []
+    icon_regions = [r for r in regions if str(r.get("prompt_id")) == "icon"]
+    icon_regions = sorted(icon_regions, key=lambda r: (-float(r.get("score", 0.0)), r.get("bbox", [0, 0, 0, 0])))
+    for index, region in enumerate(icon_regions, start=1):
+        x1, y1, x2, y2 = [int(v) for v in region["bbox"]]
+        elements.append(
+            {
+                "box_id": f"SAM_ICON_{index:03d}",
+                "kind": "icon",
+                "bbox": [x1, y1, x2 - x1, y2 - y1],
+                "asset_strategy": "crop_nobg",
+                "source": "sam3",
+                "sam3_region_id": region.get("id"),
+                "score": region.get("score"),
+                "notes": "SAM3 icon detection; keep as cropped image asset, not SVG line art.",
+            }
+        )
+    return {
+        "schema": "happyfigure.edit.sam3_icon_crops.v1",
+        "elements": elements,
+    }
+
+
 def _merge_overlapping(regions: list[dict], threshold: float, image_area: int | float | None = None) -> list[dict]:
     """Merge boxes whose overlap ratio >= threshold (same logic as drawai)."""
     working = [dict(r) for r in regions]
@@ -465,7 +491,7 @@ def main():
 
     # Make sam3 source importable
     source_parent = str(paths.source_dir.parent)
-    if source_parent not in sys.path:
+    if paths.source_dir.exists() and source_parent not in sys.path:
         sys.path.insert(0, source_parent)
 
     # Install CPU fallbacks before importing sam3
@@ -499,8 +525,13 @@ def main():
 
     # Write outputs
     regions_json = out_dir / "sam_regions.json"
+    icon_crops_json = out_dir / "sam_icon_crops.json"
     overlay_png = out_dir / "sam_overlay.png"
     regions_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    icon_crops_json.write_text(
+        json.dumps(build_icon_crop_elements(result["regions"]), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     draw_overlay(image, result["regions"], overlay_png)
 
     # Summary
@@ -512,6 +543,7 @@ def main():
     for pid, count in sorted(by_prompt.items()):
         print(f"  {pid}: {count}")
     print(f"[sam_segment] regions: {regions_json}")
+    print(f"[sam_segment] icon crops: {icon_crops_json}")
     print(f"[sam_segment] overlay: {overlay_png}")
 
 
