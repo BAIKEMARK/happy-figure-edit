@@ -105,7 +105,7 @@ outputs/example_work/expert_response.json
 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。脚本会写出 `sam_regions.json`、调试用的
 `sam_overlay.png`、`sam_icon_crops.json` 和 `sam_icon_text_risks.json`;其中
 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json`
-来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把跨 bbox 边界的文字标成疑点；它不修改 SAM3 bbox。
+来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的文字标成疑点；轻微贴边不算复核；它不修改 SAM3 bbox。
 后续 `apply-response` 会强制读取
 `outputs/example_work/sam3/sam_icon_crops.json`,把这些 icon 候选并入最终
 `element_analysis.elements` 并标记为锁定的 SAM3 crop,因此正常检查只看统一的 `outputs/example_work/element_overlay.png`,
@@ -137,7 +137,7 @@ outputs/example_work/expert_response.json
 
 - `outputs/example_work/output.svg`: 可编辑 SVG。
 - `outputs/example_work/element_overlay.png`: 元素框叠加图。
-- `outputs/example_work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和跨边界风险提示。
+- `outputs/example_work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
 - `outputs/example_work/asset_review_top10_contact.png`: 可选的 `asset-ai-review --prepare` 非 SAM3 资产调试 contact sheet。
 - `outputs/example_work/report.html`: 便于浏览的结果报告。
 - `outputs/example_work/rendered.png`: SVG 渲染结果。

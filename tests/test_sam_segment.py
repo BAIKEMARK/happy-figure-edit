@@ -269,7 +269,7 @@ class IconTextRiskTests(unittest.TestCase):
             ],
         }
         ocr_output = FakeOCROutput(
-            boxes=[[[32, 12], [58, 12], [58, 24], [32, 24]]],
+            boxes=[[[24, 12], [50, 12], [50, 24], [24, 24]]],
             txts=["Label"],
             scores=[0.96],
         )
@@ -285,6 +285,43 @@ class IconTextRiskTests(unittest.TestCase):
         self.assertTrue(element["needs_review"])
         self.assertEqual(element["risks"], ["text_crosses_icon_boundary"])
         self.assertEqual(element["text_regions"][0]["placement"], "crosses_icon_boundary")
+
+    def test_ocr_text_barely_touching_icon_edge_is_not_boundary_risk(self) -> None:
+        from PIL import Image
+
+        module = load_ocr_helper()
+        image = Image.new("RGB", (1000, 800), "white")
+        icon_payload = {
+            "schema": "happyfigure.edit.sam3_icon_crops.v1",
+            "elements": [
+                {
+                    "box_id": "SAM_ICON_017",
+                    "kind": "icon",
+                    "bbox": [859, 571, 74, 72],
+                    "asset_strategy": "crop_nobg",
+                    "source": "sam3",
+                    "sam3_region_id": "icon_017",
+                    "score": 0.88,
+                }
+            ],
+        }
+        ocr_output = FakeOCROutput(
+            boxes=[[[26, 92], [83, 92], [83, 117], [26, 117]]],
+            txts=["Expert"],
+            scores=[1.0],
+        )
+
+        result = module["build_icon_text_risks"](
+            image,
+            icon_payload,
+            ocr_engine=FakeOCREngine(ocr_output),
+            margin=24,
+        )
+
+        element = result["elements"][0]
+        self.assertFalse(element["needs_review"])
+        self.assertEqual(element["risks"], [])
+        self.assertEqual(element["text_regions"][0]["placement"], "outside_nearby")
 
     def test_ocr_text_inside_icon_bbox_is_not_external_label_risk(self) -> None:
         from PIL import Image

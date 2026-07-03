@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-MIN_BOUNDARY_OVERLAP_RATIO = 0.15
+MIN_BOUNDARY_OVERLAP_RATIO = 0.30
+MIN_BOUNDARY_OVERLAP_DEPTH_PX = 8
 
 
 def build_icon_text_risks(
@@ -113,7 +114,7 @@ def classify_text_bbox(text_xyxy: list[int], icon_xywh: list[int]) -> str:
     overlap_ratio = overlap / text_area
     if overlap_ratio >= 0.85:
         return "inside_icon"
-    if overlap_ratio >= MIN_BOUNDARY_OVERLAP_RATIO:
+    if overlap_ratio >= MIN_BOUNDARY_OVERLAP_RATIO and overlap_depth(text_xyxy, icon_xyxy) >= MIN_BOUNDARY_OVERLAP_DEPTH_PX:
         return "crosses_icon_boundary"
     return "outside_nearby"
 
@@ -166,6 +167,12 @@ def intersect_area(a: list[int], b: tuple[int, int, int, int]) -> int:
     x2 = min(int(a[2]), int(b[2]))
     y2 = min(int(a[3]), int(b[3]))
     return max(0, x2 - x1) * max(0, y2 - y1)
+
+
+def overlap_depth(a: list[int], b: tuple[int, int, int, int]) -> int:
+    x_overlap = max(0, min(int(a[2]), int(b[2])) - max(int(a[0]), int(b[0])))
+    y_overlap = max(0, min(int(a[3]), int(b[3])) - max(int(a[1]), int(b[1])))
+    return min(x_overlap, y_overlap)
 
 
 def add_unique(values: list[str], value: str) -> None:
