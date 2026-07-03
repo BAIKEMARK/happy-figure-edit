@@ -63,7 +63,7 @@ Execution discipline:
    - Identify titles, labels, section containers, panels, tables, axes, nodes, arrows, legends, callouts, icons, logos, screenshots, photos, heatmaps, and dense plots.
    - Follow `prompts/expert_structure.md` as the single source of truth for `svg_self_draw` vs raster asset decisions.
    - Split complex visual glyphs, miniature diagrams, screenshots, dense plots, and other high-entropy local units into their own `crop` or `crop_nobg` elements.
-   - Optional SAM3 outputs (`sam_regions.json`, `sam_overlay.png`, and `sam_icon_crops.json`) can replace manual icon recognition: use detected icon candidates as `crop_nobg` image assets instead of redrawing icons as SVG line art. The expert still decides final boundaries and handles labels/text separately.
+   - Optional SAM3 `sam_icon_crops.json` can replace manual icon recognition: during `apply-response`, detected icon candidates under `outputs/<image-stem>_work/sam3/sam_icon_crops.json` are merged into `element_analysis.elements` as `crop_nobg` image assets and appear in the regenerated `element_overlay.png`. Treat `sam_overlay.png` as a debug artifact, not a normal review gate. The expert still decides final boundaries and handles labels/text separately.
    - Estimate each element bbox as integer pixels `[x, y, w, h]` in the original canvas coordinate system.
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable whenever they can be faithfully redrawn.
 

@@ -118,6 +118,87 @@ class SkillExpertRunnerTest(unittest.TestCase):
             report = (out_dir / "report.html").read_text(encoding="utf-8")
             self.assertIn("happyfigure.edit.skill_run_status.v1", report)
             self.assertIn("element_analysis.json", report)
+
+    def test_apply_response_merges_sam3_icon_crops_into_element_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            image = Image.new("RGB", (120, 80), "white")
+            draw = ImageDraw.Draw(image)
+            draw.rectangle([30, 20, 49, 39], fill="black")
+            image.save(image_path)
+            out_dir = root / "run"
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)],
+                check=True,
+            )
+            sam3_dir = out_dir / "sam3"
+            sam3_dir.mkdir()
+            (sam3_dir / "sam_icon_crops.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                        "elements": [
+                            {
+                                "box_id": "SAM_ICON_001",
+                                "kind": "icon",
+                                "bbox": [30, 20, 20, 20],
+                                "asset_strategy": "crop_nobg",
+                                "source": "sam3",
+                                "sam3_region_id": "icon_001",
+                                "score": 0.91,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "Text and SAM3 icon crop candidates.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "bbox": [5, 5, 40, 12],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                        "notes": ["SAM3 icons should be merged before overlay generation."],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
+            sam_icon = next(element for element in analysis["elements"] if element["box_id"] == "SAM_ICON_001")
+            self.assertEqual(sam_icon["asset_strategy"], "crop_nobg")
+            self.assertTrue((out_dir / "assets" / "SAM_ICON_001.png").is_file())
+            self.assertTrue((out_dir / "element_overlay.png").is_file())
+            copied_response = json.loads((out_dir / "expert_response.json").read_text(encoding="utf-8"))
+            self.assertTrue(
+                any(
+                    element.get("box_id") == "SAM_ICON_001"
+                    for element in copied_response["element_analysis"]["elements"]
+                )
+            )
+            report = (out_dir / "report.html").read_text(encoding="utf-8")
             self.assertIn("element_overlay.png", report)
             self.assertIn("Report Dependencies", report)
             self.assertTrue((out_dir / "quality_report.json").exists())

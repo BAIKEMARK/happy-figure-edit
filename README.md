@@ -100,9 +100,11 @@ outputs/example_work/expert_response.json
 
 可选:如果当前 `.venv` 已安装 SAM3 依赖,并且 `.local/drawai_runtime` 下能找到
 `models/sam3/sam3.pt` 和 `models/sam3/bpe_simple_vocab_16e6.txt.gz`,可以先用 SAM3
-识别 icon 候选。脚本会写出 `sam_regions.json`、`sam_overlay.png` 和
-`sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选,
-用于替代手工图标识别,避免把小图标重画成 SVG 线稿。
+识别 icon 候选。脚本会写出 `sam_regions.json`、调试用的 `sam_overlay.png` 和
+`sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。
+后续 `apply-response` 会自动读取 `outputs/example_work/sam3/sam_icon_crops.json`,
+把这些 icon 候选并入最终 `element_analysis.elements`,因此正常检查只看统一的
+`outputs/example_work/element_overlay.png`,不用单独把 `sam_overlay.png` 当作流程关卡。
 
 ```bash
 .venv/bin/python scripts/sam_segment.py \

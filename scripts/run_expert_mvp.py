@@ -387,6 +387,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     analysis = response.get("element_analysis")
     if not isinstance(analysis, dict):
         raise ValueError("expert response must contain element_analysis object")
+    merge_sam3_icon_crops(out_dir, response, analysis)
     validate_element_analysis(analysis, width, height)
     validate_asset_strategy_policy(response, analysis)
     svg = response.get("svg")
@@ -434,6 +435,52 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         expert_response=response_rel_path,
         notes=["Expert response applied after local validation."],
     )
+
+
+def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
+    path = out_dir / "sam3" / "sam_icon_crops.json"
+    if not path.is_file():
+        return 0
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.sam3_icon_crops.v1":
+        raise ValueError(f"Unexpected SAM3 icon crops schema: {payload.get('schema')!r}")
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        raise ValueError("element_analysis.elements must be a list before SAM3 icon merge")
+    sam_elements = payload.get("elements")
+    if not isinstance(sam_elements, list):
+        raise ValueError("sam_icon_crops.json elements must be a list")
+    existing_ids = {
+        element.get("box_id")
+        for element in elements
+        if isinstance(element, dict) and isinstance(element.get("box_id"), str)
+    }
+    merged = 0
+    for index, element in enumerate(sam_elements):
+        if not isinstance(element, dict):
+            raise ValueError(f"sam_icon_crops element {index} must be an object")
+        box_id = element.get("box_id")
+        if not isinstance(box_id, str) or not box_id:
+            raise ValueError(f"sam_icon_crops element {index} must contain box_id")
+        if box_id in existing_ids:
+            continue
+        candidate = dict(element)
+        candidate.setdefault("kind", "icon")
+        candidate.setdefault("asset_strategy", "crop_nobg")
+        candidate.setdefault("source", "sam3")
+        candidate.setdefault("reason", "SAM3 detected icon; keep as cropped image asset.")
+        if candidate.get("kind") != "icon":
+            continue
+        if candidate.get("asset_strategy") != "crop_nobg":
+            raise ValueError(f"SAM3 icon candidate {box_id} must use asset_strategy='crop_nobg'")
+        elements.append(candidate)
+        existing_ids.add(box_id)
+        merged += 1
+    if merged:
+        notes = response.setdefault("notes", [])
+        if isinstance(notes, list):
+            notes.append(f"Merged {merged} SAM3 icon crop candidates from {path.relative_to(out_dir)}.")
+    return merged
 
 
 def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Path:
