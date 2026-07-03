@@ -99,12 +99,14 @@ def repair_crop_nobg_boundaries(
                 "reason": "rendered.png not available; resvg rendering is required for diff-guided crop repair.",
                 "applied": [],
                 "review": [],
+                "skipped": [],
             },
         )
         return report_path
 
     applied: list[dict[str, Any]] = []
     review: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     replacements: dict[str, list[int]] = {}
 
     with Image.open(source) as original_image, Image.open(rendered_path) as rendered_image:
@@ -118,6 +120,15 @@ def repair_crop_nobg_boundaries(
             box_id = str(element.get("box_id") or "").strip()
             bbox = element.get("bbox")
             if not box_id or not valid_image_bbox(bbox, (width, height)):
+                continue
+            if is_locked_sam3_icon(element):
+                skipped.append(
+                    {
+                        "box_id": box_id,
+                        "bbox": bbox,
+                        "reason": "SAM3 icon bbox is preserved; local crop repair does not mutate SAM3 results.",
+                    }
+                )
                 continue
             candidate = crop_nobg_repair_candidate(out_dir, original, rendered, raw_diff, element, generated_assets)
             if candidate is None:
@@ -162,9 +173,18 @@ def repair_crop_nobg_boundaries(
         },
         "applied": applied,
         "review": review,
+        "skipped": skipped,
     }
     write_json(report_path, report)
     return report_path
+
+
+def is_locked_sam3_icon(element: dict[str, Any]) -> bool:
+    return (
+        element.get("source") == "sam3"
+        or element.get("locked_by") == "sam3"
+        or element.get("review_policy") == "preserve_bbox"
+    )
 
 
 def crop_nobg_repair_candidate(

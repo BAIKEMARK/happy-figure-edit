@@ -382,6 +382,32 @@ def build_icon_crop_elements(regions: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def write_icon_text_risk_artifact(
+    out_dir: Path,
+    image: Any,
+    icon_payload: dict[str, Any],
+    *,
+    ocr_engine: Any | None = None,
+    margin: int = 24,
+    text_score: float = 0.5,
+) -> Path:
+    scripts_dir = Path(__file__).resolve().parent
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from ocr_icon_text import build_icon_text_risks
+
+    path = out_dir / "sam_icon_text_risks.json"
+    payload = build_icon_text_risks(
+        image,
+        icon_payload,
+        ocr_engine=ocr_engine,
+        margin=margin,
+        text_score=text_score,
+    )
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
 def _merge_overlapping(regions: list[dict], threshold: float, image_area: int | float | None = None) -> list[dict]:
     """Merge boxes whose overlap ratio >= threshold (same logic as drawai)."""
     working = [dict(r) for r in regions]
@@ -476,6 +502,12 @@ def main():
                         help="Overlap merge threshold (0 = no merge)")
     parser.add_argument("--prompts", default=None,
                         help="Comma-separated prompt texts (default: icon,picture,arrow,border,content_box,grid)")
+    parser.add_argument("--skip-ocr-label-check", action="store_true",
+                        help="Skip local RapidOCR text-boundary probe around SAM3 icon boxes")
+    parser.add_argument("--ocr-margin", type=int, default=24,
+                        help="Pixels to expand around each SAM3 icon bbox for local OCR text probing")
+    parser.add_argument("--ocr-text-score", type=float, default=0.5,
+                        help="Minimum RapidOCR text score for SAM3 icon text-risk probing")
     args = parser.parse_args()
 
     config = resolve_run_config(args)
@@ -528,10 +560,17 @@ def main():
     icon_crops_json = out_dir / "sam_icon_crops.json"
     overlay_png = out_dir / "sam_overlay.png"
     regions_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    icon_crops_json.write_text(
-        json.dumps(build_icon_crop_elements(result["regions"]), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    icon_payload = build_icon_crop_elements(result["regions"])
+    icon_crops_json.write_text(json.dumps(icon_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    icon_text_risks_json = None
+    if not args.skip_ocr_label_check:
+        icon_text_risks_json = write_icon_text_risk_artifact(
+            out_dir,
+            image,
+            icon_payload,
+            margin=args.ocr_margin,
+            text_score=args.ocr_text_score,
+        )
     draw_overlay(image, result["regions"], overlay_png)
 
     # Summary
@@ -544,6 +583,8 @@ def main():
         print(f"  {pid}: {count}")
     print(f"[sam_segment] regions: {regions_json}")
     print(f"[sam_segment] icon crops: {icon_crops_json}")
+    if icon_text_risks_json is not None:
+        print(f"[sam_segment] icon text risks: {icon_text_risks_json}")
     print(f"[sam_segment] overlay: {overlay_png}")
 
 

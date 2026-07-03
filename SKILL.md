@@ -19,7 +19,7 @@ python3 -m venv .venv
 brew install resvg
 ```
 
-Use `.venv/bin/python` for all scripts. `resvg` is used only for `rendered.png`, `diff.png`, and the pixel-diff section of `quality_report.json`; SVG/PPTX generation still works if it is missing.
+Use `.venv/bin/python` for all scripts. `resvg` is used only for `rendered.png`, `diff.png`, and the pixel-diff section of `quality_report.json`; SVG/PPTX generation still works if it is missing. RapidOCR runs locally as a small text-boundary probe around SAM3 icon boxes; it is not a full-image OCR or icon detector.
 
 ## Main Workflow
 
@@ -68,16 +68,19 @@ Execution discipline:
    ```
 
    This must write `outputs/<image-stem>_work/sam3/sam_icon_crops.json` before
-   `apply-response`. If SAM3 finds no icon candidates, the file should still
-   exist with an empty `elements` list. Missing `sam_icon_crops.json` is a hard
-   workflow error, not an optional shortcut.
+   `apply-response`. It also writes `sam_icon_text_risks.json`, a local RapidOCR
+   probe that records nearby text and only flags text crossing SAM3 icon boxes; it must not
+   mutate SAM3 bboxes or replace visual review. If SAM3 finds no icon candidates,
+   `sam_icon_crops.json` should still exist with an empty `elements` list.
+   Missing `sam_icon_crops.json` is a hard workflow error, not an optional
+   shortcut. Use `--skip-ocr-label-check` only for debugging OCR setup.
 
 4. Decompose the figure by eye:
 
    - Identify titles, labels, section containers, panels, tables, axes, nodes, arrows, legends, callouts, icons, logos, screenshots, photos, heatmaps, and dense plots.
    - Follow `prompts/expert_structure.md` as the single source of truth for `svg_self_draw` vs raster asset decisions.
    - Split complex visual glyphs, miniature diagrams, screenshots, dense plots, and other high-entropy local units into their own `crop` or `crop_nobg` elements.
-   - Required SAM3 `sam_icon_crops.json` is the first-pass icon detector: during `apply-response`, detected icon candidates under `outputs/<image-stem>_work/sam3/sam_icon_crops.json` are merged into `element_analysis.elements` as `crop_nobg` image assets and appear in the regenerated `element_overlay.png`. Treat `sam_overlay.png` as a debug artifact, not a normal review gate. VLM/agent should only supplement missed icons; supplemental icons must also use `crop` or `crop_nobg`, not `svg_self_draw`. The expert still decides final boundaries and handles labels/text separately.
+   - Required SAM3 `sam_icon_crops.json` is the first-pass icon detector: during `apply-response`, detected icon candidates under `outputs/<image-stem>_work/sam3/sam_icon_crops.json` are merged into `element_analysis.elements` as locked `crop_nobg` image assets and appear in the regenerated `element_overlay.png`. Treat `sam_overlay.png` as a debug artifact, not a normal review gate. Treat `sam_icon_text_risks.json` as a small OCR hint: nearby text outside the bbox is recorded but not a review trigger; boundary-crossing text is marked with `text_crosses_icon_boundary`; text fully inside an icon/logo remains part of the cropped asset by default. VLM/agent should only supplement missed icons or resolve a small number of OCR/SAM3 ambiguity flags; supplemental icons must also use `crop` or `crop_nobg`, not `svg_self_draw`. The expert still decides final boundaries and handles labels/text separately.
    - Estimate each element bbox as integer pixels `[x, y, w, h]` in the original canvas coordinate system.
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable whenever they can be faithfully redrawn.
 
@@ -93,16 +96,19 @@ Execution discipline:
 
    During `apply-response`, the runner first requires and reads
    `sam3/sam_icon_crops.json`, then materializes assets, validates `output.svg`,
-   renders it to `rendered.png`, computes `diff.png`, writes Asset Review tiles, and
-   performs one deterministic `crop_nobg` boundary repair pass. It does not
-   generate PPTX. Iterate on SVG quality first; PPTX export happens only in
+   renders it to `rendered.png`, computes `diff.png`, writes optional Asset
+   Review tiles, and performs one deterministic `crop_nobg` boundary repair pass
+   only for non-SAM3 crop assets. Locked SAM3 icon bboxes are preserved. It does
+   not generate PPTX. Iterate on SVG quality first; PPTX export happens only in
    `package-run` after the final SVG review is acceptable.
 
-7. Run Asset Review before global visual review:
+7. Review the unified overlay and optional diagnostics:
 
-   - First review gate: Asset Review top 10. Do this before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt` for global visual quality.
-   - Asset Review top 10 must go through AI/VLM 二次判定. Treat the runner output as a shortlist of crops to inspect, not as final proof that every listed crop is wrong.
-   - The shortlist is ordered to surface likely text/neighbor contamination first. Pay closest attention to early candidates whose crop visibly contains labels, lines, arrows, borders, icons, or panel fragments that should remain separate.
+   - Normal review starts from the original image and regenerated `outputs/<image-stem>_work/element_overlay.png`. SAM3 icon boxes are already merged there; do not run a separate SAM overlay review gate.
+   - Read `outputs/<image-stem>_work/sam3/sam_icon_text_risks.json` only as a hint list. Text outside an icon bbox is recorded as `outside_nearby` but does not trigger review by itself; `text_crosses_icon_boundary` means a text box crosses the bbox edge. No OCR observation changes a bbox by itself.
+   - Use VLM only for a small number of ambiguous cases: missed icons, several SAM3 fragments that look like one logo, or OCR text-risk rows where it is unclear whether text belongs inside the logo/icon or is an external label.
+   - Asset Review is optional debugging for non-SAM3 crops drawn by the expert/VLM. Do not use `asset-ai-review` as a required gate for SAM3 icons, and do not use its algorithmic ranking to reject or resize locked SAM3 bboxes.
+   - If you choose to inspect non-SAM3 crops with Asset Review, treat the runner output as a shortlist of crops to inspect, not as final proof that every listed crop is wrong.
    - Prepare one batched AI/VLM review packet instead of reviewing assets one by one:
 
      ```bash
@@ -112,7 +118,7 @@ Execution discipline:
      ```
 
      This writes `asset_review_top10_contact.png` and `asset_ai_review_request.json`. The contact sheet should show only the candidate number, `box_id`, and visual comparison panels; keep bbox, risk sides, and algorithmic suggestions in the request JSON so they do not distract visual judgment. Give the contact sheet to AI/VLM as one batch and request exactly one structured decision per listed candidate.
-   - Open the original image and `outputs/<image-stem>_work/asset_review_top10_contact.png` before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt`. Check every candidate edge by edge: left, right, top, bottom. If any visible part of an icon, document glyph, pictogram, thumbnail, UI detail, person, magnifier, or network node is cut by the crop edge, mark it `actual_clipped`.
+   - Open the original image and `outputs/<image-stem>_work/asset_review_top10_contact.png` before acting on Asset Review output. Check every non-SAM3 candidate edge by edge: left, right, top, bottom. If any visible part of an icon, document glyph, pictogram, thumbnail, UI detail, person, magnifier, or network node is cut by the crop edge, mark it `actual_clipped`.
    - Inspect only the first 10 `asset_integrity_review` rows and their contact-sheet labels. Ignore lower-ranked asset candidates in that pass so a fixed batch does not reveal an endless next batch.
    - For every top-10 asset candidate, the AI/VLM decision must state `box_id`, `verdict`, `action_required`, `proposed_fix`, `result`, and `reason`. Use these verdicts and fixes:
      - `actual_clipped`: the visible asset is cut off. Expand the bbox on the clipped side and re-run `apply-response`.
@@ -129,14 +135,14 @@ Execution discipline:
      ```
 
      This validates exactly the top 10 candidates, writes `asset_ai_review.json`, and refreshes `quality_summary.txt`, `quality_report.json`, and `report.html` with each candidate's judgment, modification plan, and result.
-   - Act only on `asset_action_required`. Do not treat raw `asset_integrity_review` candidates or missing `asset_ai_review.json` as accepted decisions.
+   - Act only on `asset_action_required` when you deliberately ran Asset Review. Do not treat raw `asset_integrity_review` candidates, missing `asset_ai_review.json`, or missing Asset Review output as decisions.
    - For recognized small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, thumbnails, and complex small diagrams, prefer screenshot assets. Do not convert recognized icons into editable SVG to avoid crop/crop_nobg boundary problems.
    - If an icon crop is incomplete or contains a label, fix the bbox or switch between `crop` and `crop_nobg`; keep the icon screenshot complete, tight, and as label-free as possible, then split labels into editable SVG text.
-   - After all `asset_action_required` items are fixed or explicitly accepted, open the original image, regenerated `outputs/<image-stem>_work/element_overlay.png`, `outputs/<image-stem>_work/rendered.png`, and `outputs/<image-stem>_work/diff.png`.
+   - Open the original image, regenerated `outputs/<image-stem>_work/element_overlay.png`, `outputs/<image-stem>_work/rendered.png`, and `outputs/<image-stem>_work/diff.png`.
    - Read `outputs/<image-stem>_work/quality_summary.txt` for overall visual confirmation. Use `quality_report.json` only when the summary is not enough.
    - Then inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before global pixel diff scores. Large `text`/`group`/`panel` bboxes can hide missing icons, missing card backgrounds, and wrong connectors.
    - Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes/links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
-   - Read `outputs/<image-stem>_work/crop_repair_report.json`; accept applied repairs unless visual review shows overreach before manually changing bbox or strategy.
+   - Read `outputs/<image-stem>_work/crop_repair_report.json`; accept applied repairs for non-SAM3 crops unless visual review shows overreach before manually changing bbox or strategy. SAM3 entries listed as skipped were preserved intentionally.
    - Re-run `apply-response` from the skill root after each `expert_response.json` update. Do not run commands from inside the work directory.
    - Offline eval can be used while developing this skill, but normal runs must not require known answers or user-provided labels. Never present a replay of user feedback as autonomous AI/VLM validation.
 
@@ -151,7 +157,7 @@ Execution discipline:
    This generates the final `output.pptx` from the reviewed `output.svg`, then
    preserves the canonical filenames used by `report.html`: `output.svg`,
    `output.pptx`, `element_overlay.png`, `rendered.png`, `diff.png`,
-   `quality_summary.txt`, `quality_report.json`, `asset_ai_review.json`,
+   `quality_summary.txt`, `quality_report.json`, optional `asset_ai_review.json`,
    `crop_repair_report.json`, `run_status.json`, `asset_review_tiles/`, and
    `assets/`. It also derives a Figma
    delivery under `figma/`: `figma/output.figma.svg` embeds `assets/*` as
@@ -170,9 +176,10 @@ Use `prompts/expert_structure.md` as the canonical asset strategy guide. Keep th
 2. Prefer editable SVG only when the element can be faithfully redrawn with simple primitives.
 3. Use raster assets for complex visual glyphs, miniature embedded diagrams, screenshot-like thumbnails, dense plots, and any local unit where visual fidelity matters more than editability.
 4. Small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, thumbnails, and complex small diagrams default to screenshot assets; SVG is for large structures such as borders, panels, arrows, connector lines, dividers, table lines, label text, and very simple circles, rectangles, or base polygons.
-5. Do not convert recognized icons into editable SVG to avoid `crop_nobg` expanding into labels. If a crop is wrong, fix the bbox or switch between `crop` and `crop_nobg`; keep labels as separate editable SVG text.
-6. Do not use one giant `text`, `group`, `connector`, or panel bbox to cover many internal labels/icons; split by semantic element so review artifacts can expose missing pieces.
-7. Do not make one crop larger than 75% of the canvas; keep decomposing the figure.
+5. SAM3-recognized icons are locked cropped assets by default. Do not use asset-review ranking, automatic crop repair, or VLM restatement to reject or resize them. Change a SAM3 bbox only when the unified overlay shows a clear visual error.
+6. Do not convert recognized icons into editable SVG to avoid `crop_nobg` expanding into labels. If a non-SAM3 crop is wrong, fix the bbox or switch between `crop` and `crop_nobg`; keep labels as separate editable SVG text.
+7. Do not use one giant `text`, `group`, `connector`, or panel bbox to cover many internal labels/icons; split by semantic element so review artifacts can expose missing pieces.
+8. Do not make one crop larger than 75% of the canvas; keep decomposing the figure.
 
 ## expert_response.json Contract
 

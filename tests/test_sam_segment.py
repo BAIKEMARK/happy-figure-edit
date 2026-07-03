@@ -10,10 +10,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "sam_segment.py"
+OCR_HELPER = ROOT / "scripts" / "ocr_icon_text.py"
 
 
 def load_sam_segment() -> dict:
     return runpy.run_path(str(SCRIPT), run_name="sam_segment_test")
+
+
+def load_ocr_helper() -> dict:
+    return runpy.run_path(str(OCR_HELPER), run_name="ocr_icon_text_test")
+
+
+class FakeOCROutput:
+    def __init__(self, boxes, txts, scores):
+        self.boxes = boxes
+        self.txts = txts
+        self.scores = scores
+
+
+class FakeOCREngine:
+    def __init__(self, output):
+        self.output = output
+
+    def __call__(self, _image, **_kwargs):
+        return self.output
 
 
 class SamSegmentConfigTests(unittest.TestCase):
@@ -146,6 +166,162 @@ class SamSegmentGeometryTests(unittest.TestCase):
                 }
             ],
         )
+
+    def test_write_icon_text_risk_artifact_outputs_ocr_probe_json(self) -> None:
+        from PIL import Image
+
+        module = load_sam_segment()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            image = Image.new("RGB", (100, 60), "white")
+            icon_payload = {
+                "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                "elements": [
+                    {
+                        "box_id": "SAM_ICON_001",
+                        "kind": "icon",
+                        "bbox": [20, 10, 20, 20],
+                        "asset_strategy": "crop_nobg",
+                        "source": "sam3",
+                        "sam3_region_id": "icon_001",
+                        "score": 0.91,
+                    }
+                ],
+            }
+            ocr_output = FakeOCROutput(
+                boxes=[[[48, 12], [78, 12], [78, 24], [48, 24]]],
+                txts=["Label"],
+                scores=[0.96],
+            )
+
+            path = module["write_icon_text_risk_artifact"](
+                out_dir,
+                image,
+                icon_payload,
+                ocr_engine=FakeOCREngine(ocr_output),
+                margin=16,
+            )
+
+            self.assertEqual(path, out_dir / "sam_icon_text_risks.json")
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema"], "happyfigure.edit.sam3_icon_text_risks.v1")
+            self.assertFalse(payload["elements"][0]["needs_review"])
+            self.assertEqual(payload["elements"][0]["risks"], [])
+
+
+class IconTextRiskTests(unittest.TestCase):
+    def test_ocr_text_outside_icon_bbox_is_recorded_without_review_risk(self) -> None:
+        from PIL import Image
+
+        module = load_ocr_helper()
+        image = Image.new("RGB", (100, 60), "white")
+        icon_payload = {
+            "schema": "happyfigure.edit.sam3_icon_crops.v1",
+            "elements": [
+                {
+                    "box_id": "SAM_ICON_001",
+                    "kind": "icon",
+                    "bbox": [20, 10, 20, 20],
+                    "asset_strategy": "crop_nobg",
+                    "source": "sam3",
+                    "sam3_region_id": "icon_001",
+                    "score": 0.91,
+                }
+            ],
+        }
+        ocr_output = FakeOCROutput(
+            boxes=[[[48, 12], [78, 12], [78, 24], [48, 24]]],
+            txts=["Label"],
+            scores=[0.96],
+        )
+
+        result = module["build_icon_text_risks"](
+            image,
+            icon_payload,
+            ocr_engine=FakeOCREngine(ocr_output),
+            margin=16,
+        )
+
+        self.assertEqual(result["schema"], "happyfigure.edit.sam3_icon_text_risks.v1")
+        element = result["elements"][0]
+        self.assertEqual(element["box_id"], "SAM_ICON_001")
+        self.assertFalse(element["needs_review"])
+        self.assertEqual(element["risks"], [])
+        self.assertEqual(element["text_regions"][0]["placement"], "outside_nearby")
+
+    def test_ocr_text_crossing_icon_bbox_marks_boundary_risk(self) -> None:
+        from PIL import Image
+
+        module = load_ocr_helper()
+        image = Image.new("RGB", (100, 60), "white")
+        icon_payload = {
+            "schema": "happyfigure.edit.sam3_icon_crops.v1",
+            "elements": [
+                {
+                    "box_id": "SAM_ICON_001",
+                    "kind": "icon",
+                    "bbox": [20, 10, 20, 20],
+                    "asset_strategy": "crop_nobg",
+                    "source": "sam3",
+                    "sam3_region_id": "icon_001",
+                    "score": 0.91,
+                }
+            ],
+        }
+        ocr_output = FakeOCROutput(
+            boxes=[[[32, 12], [58, 12], [58, 24], [32, 24]]],
+            txts=["Label"],
+            scores=[0.96],
+        )
+
+        result = module["build_icon_text_risks"](
+            image,
+            icon_payload,
+            ocr_engine=FakeOCREngine(ocr_output),
+            margin=16,
+        )
+
+        element = result["elements"][0]
+        self.assertTrue(element["needs_review"])
+        self.assertEqual(element["risks"], ["text_crosses_icon_boundary"])
+        self.assertEqual(element["text_regions"][0]["placement"], "crosses_icon_boundary")
+
+    def test_ocr_text_inside_icon_bbox_is_not_external_label_risk(self) -> None:
+        from PIL import Image
+
+        module = load_ocr_helper()
+        image = Image.new("RGB", (100, 60), "white")
+        icon_payload = {
+            "schema": "happyfigure.edit.sam3_icon_crops.v1",
+            "elements": [
+                {
+                    "box_id": "SAM_ICON_001",
+                    "kind": "icon",
+                    "bbox": [20, 10, 40, 24],
+                    "asset_strategy": "crop_nobg",
+                    "source": "sam3",
+                    "sam3_region_id": "icon_001",
+                    "score": 0.88,
+                }
+            ],
+        }
+        ocr_output = FakeOCROutput(
+            boxes=[[[28, 14], [48, 14], [48, 25], [28, 25]]],
+            txts=["AI"],
+            scores=[0.93],
+        )
+
+        result = module["build_icon_text_risks"](
+            image,
+            icon_payload,
+            ocr_engine=FakeOCREngine(ocr_output),
+            margin=16,
+        )
+
+        element = result["elements"][0]
+        self.assertFalse(element["needs_review"])
+        self.assertEqual(element["risks"], [])
+        self.assertEqual(element["text_regions"][0]["placement"], "inside_icon")
 
 
 if __name__ == "__main__":

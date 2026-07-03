@@ -55,11 +55,12 @@ Codex 会按 `SKILL.md` 的流程执行:
 1. 读取原图和画布尺寸。
 2. 运行脚本生成运行目录、基础证据和保守兜底产物。
 3. 必须运行 SAM3 识别 icon 候选，生成 `sam3/sam_icon_crops.json`。
-4. 由 agent 结合 SAM3 候选和原图目视拆解元素，写入 `expert_response.json`。
-5. 用脚本校验 JSON、合并 SAM3 icon 候选、生成 `output.svg`、裁剪资产和视觉差异报告。
-6. 运行 `asset-ai-review --prepare`，先看原图和 `asset_review_top10_contact.png`，只修 `asset_action_required`。
-7. Asset Review 通过后，再看 `rendered.png`、`diff.png`、`quality_summary.txt` 做整体视觉确认。
-8. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
+4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
+5. 由 agent 结合 SAM3 候选、OCR 风险提示和原图目视拆解元素，写入 `expert_response.json`。
+6. 用脚本校验 JSON、合并并锁定 SAM3 icon 候选、生成 `output.svg`、裁剪资产和视觉差异报告。
+7. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+8. `asset-ai-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
+9. SVG 确认可接受后，再用 `package-run` 生成最终 `output.pptx` 和交付目录。
 
 ## 手动运行流程
 
@@ -102,10 +103,12 @@ outputs/example_work/expert_response.json
 必须先用 SAM3 识别 icon 候选。当前 `.venv` 需要可用 SAM3 依赖，并且
 `.local/drawai_runtime` 下要能找到 `models/sam3/sam3.pt` 和
 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。脚本会写出 `sam_regions.json`、调试用的
-`sam_overlay.png` 和 `sam_icon_crops.json`;其中 `sam_icon_crops.json` 已转换成
-`crop_nobg` 图像资产候选。后续 `apply-response` 会强制读取
+`sam_overlay.png`、`sam_icon_crops.json` 和 `sam_icon_text_risks.json`;其中
+`sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json`
+来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把跨 bbox 边界的文字标成疑点；它不修改 SAM3 bbox。
+后续 `apply-response` 会强制读取
 `outputs/example_work/sam3/sam_icon_crops.json`,把这些 icon 候选并入最终
-`element_analysis.elements`,因此正常检查只看统一的 `outputs/example_work/element_overlay.png`,
+`element_analysis.elements` 并标记为锁定的 SAM3 crop,因此正常检查只看统一的 `outputs/example_work/element_overlay.png`,
 不用单独把 `sam_overlay.png` 当作流程关卡。
 
 ```bash
@@ -134,16 +137,17 @@ outputs/example_work/expert_response.json
 
 - `outputs/example_work/output.svg`: 可编辑 SVG。
 - `outputs/example_work/element_overlay.png`: 元素框叠加图。
-- `outputs/example_work/asset_review_top10_contact.png`: `asset-ai-review --prepare` 生成的首轮资产审查 contact sheet。
+- `outputs/example_work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和跨边界风险提示。
+- `outputs/example_work/asset_review_top10_contact.png`: 可选的 `asset-ai-review --prepare` 非 SAM3 资产调试 contact sheet。
 - `outputs/example_work/report.html`: 便于浏览的结果报告。
 - `outputs/example_work/rendered.png`: SVG 渲染结果。
 - `outputs/example_work/diff.png`: 原图与渲染图的差异。
 - `outputs/example_work/quality_summary.txt`: 优先阅读的短质量摘要。
 - `outputs/example_work/quality_report.json`: 差异指标和质量检查结果。
-- `outputs/example_work/asset_review_tiles/*.png`: 资产裁切候选图，用于首轮 Asset Review。
+- `outputs/example_work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
 - `outputs/example_work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
-`apply-response` 后先运行 `asset-ai-review --prepare`，看原图和 `asset_review_top10_contact.png`，填写 `asset_ai_review.json` 并只修 `asset_action_required`；之后再看 `rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+`apply-response` 后先看原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox。只有非 SAM3 crop 需要调试时，才运行 `asset-ai-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。整体视觉确认看 `rendered.png`、`diff.png` 和 `quality_summary.txt`。
 
 `report.html` 使用相对路径引用 `output.svg`、`element_overlay.png`、`rendered.png`、`diff.png`、`asset_review_tiles/` 和 `assets/`。交付目录默认只保留这些 canonical 文件，避免为同一份 `SVG` / `PPTX` 额外生成重复副本。
 

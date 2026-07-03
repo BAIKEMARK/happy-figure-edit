@@ -454,6 +454,7 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
     sam_elements = payload.get("elements")
     if not isinstance(sam_elements, list):
         raise ValueError("sam_icon_crops.json elements must be a list")
+    text_risks = read_sam3_icon_text_risks(out_dir)
     existing_ids = {
         element.get("box_id")
         for element in elements
@@ -472,7 +473,11 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
         candidate.setdefault("kind", "icon")
         candidate.setdefault("asset_strategy", "crop_nobg")
         candidate.setdefault("source", "sam3")
+        candidate.setdefault("locked_by", "sam3")
+        candidate.setdefault("review_policy", "preserve_bbox")
         candidate.setdefault("reason", "SAM3 detected icon; keep as cropped image asset.")
+        if box_id in text_risks:
+            candidate["ocr_text_risk"] = text_risks[box_id]
         if candidate.get("kind") != "icon":
             continue
         if candidate.get("asset_strategy") != "crop_nobg":
@@ -487,8 +492,27 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
     return merged
 
 
+def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
+    path = out_dir / "sam3" / "sam_icon_text_risks.json"
+    if not path.is_file():
+        return {}
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.sam3_icon_text_risks.v1":
+        raise ValueError(f"Unexpected SAM3 icon text risks schema: {payload.get('schema')!r}")
+    rows = payload.get("elements")
+    if not isinstance(rows, list):
+        raise ValueError("sam_icon_text_risks.json elements must be a list")
+    risks: dict[str, dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"sam_icon_text_risks element {index} must be an object")
+        box_id = row.get("box_id")
+        if isinstance(box_id, str) and box_id:
+            risks[box_id] = row
+    return risks
+
+
 def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Path:
-    ensure_asset_review_gate_complete(run_dir)
     pptx_path = ensure_final_pptx(run_dir)
     figma_paths = ensure_figma_delivery(run_dir)
     refresh_packaged_run_status(run_dir, pptx_path)

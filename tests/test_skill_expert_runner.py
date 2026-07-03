@@ -171,6 +171,26 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            (sam3_dir / "sam_icon_text_risks.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.sam3_icon_text_risks.v1",
+                        "source": "rapidocr_local_probe",
+                        "elements": [
+                            {
+                                "box_id": "SAM_ICON_001",
+                                "bbox": [30, 20, 20, 20],
+                                "score": 0.91,
+                                "needs_review": True,
+                                "risks": ["text_crosses_icon_boundary"],
+                                "text_regions": [],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
             response = out_dir / "expert_response.json"
             response.write_text(
                 json.dumps(
@@ -206,6 +226,9 @@ class SkillExpertRunnerTest(unittest.TestCase):
             analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
             sam_icon = next(element for element in analysis["elements"] if element["box_id"] == "SAM_ICON_001")
             self.assertEqual(sam_icon["asset_strategy"], "crop_nobg")
+            self.assertEqual(sam_icon["locked_by"], "sam3")
+            self.assertEqual(sam_icon["review_policy"], "preserve_bbox")
+            self.assertEqual(sam_icon["ocr_text_risk"]["risks"], ["text_crosses_icon_boundary"])
             self.assertTrue((out_dir / "assets" / "SAM_ICON_001.png").is_file())
             self.assertTrue((out_dir / "element_overlay.png").is_file())
             copied_response = json.loads((out_dir / "expert_response.json").read_text(encoding="utf-8"))
@@ -322,23 +345,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             )
             self.assertFalse((out_dir / "output.pptx").exists())
             self.assertFalse((out_dir / "output.trace.json").exists())
-            blocked = subprocess.run(
-                [
-                    sys.executable,
-                    str(RUNNER),
-                    "package-run",
-                    "--run-dir",
-                    str(out_dir),
-                    "--out-dir",
-                    str(delivery_dir),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(blocked.returncode, 0)
-            self.assertIn("asset-ai-review", blocked.stderr + blocked.stdout)
-            self.write_asset_review_decisions_for_current_candidates(out_dir)
             subprocess.run(
                 [
                     sys.executable,
@@ -1119,6 +1125,79 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(generated["assets"]["OBJ001"]["bbox"][0], repaired_x)
             self.assertTrue((out_dir / "assets" / "OBJ001.png").exists())
 
+    def test_apply_response_does_not_auto_repair_locked_sam3_icon_bbox(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            canvas = Image.new("RGB", (140, 100), "white")
+            for x in range(20, 62):
+                for y in range(30, 65):
+                    if ((x - 42) / 22) ** 2 + ((y - 47) / 17) ** 2 <= 1:
+                        canvas.putpixel((x, y), (210, 40, 45))
+            canvas.save(image)
+
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image), "--out-dir", str(out_dir)], check=True)
+            sam3_dir = out_dir / "sam3"
+            sam3_dir.mkdir()
+            (sam3_dir / "sam_icon_crops.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                        "elements": [
+                            {
+                                "box_id": "SAM_ICON_001",
+                                "kind": "icon",
+                                "bbox": [32, 30, 30, 35],
+                                "asset_strategy": "crop_nobg",
+                                "source": "sam3",
+                                "sam3_region_id": "icon_001",
+                                "score": 0.92,
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 140, "height": 100},
+                            "strategy_summary": "SAM3 icon remains source of truth.",
+                            "elements": [],
+                        },
+                        "svg": (
+                            '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100" viewBox="0 0 140 100">'
+                            '<rect x="0" y="0" width="140" height="100" fill="white"/>'
+                            '<image href="assets/SAM_ICON_001.png" x="32" y="30" width="30" height="35"/>'
+                            "</svg>"
+                        ),
+                        "notes": ["SAM3 bbox should not be auto repaired."],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            repair = json.loads((out_dir / "crop_repair_report.json").read_text(encoding="utf-8"))
+            self.assertNotIn("SAM_ICON_001", {row["box_id"] for row in repair["applied"]})
+            self.assertIn("SAM_ICON_001", {row["box_id"] for row in repair["skipped"]})
+            analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
+            sam_icon = next(element for element in analysis["elements"] if element["box_id"] == "SAM_ICON_001")
+            self.assertEqual(sam_icon["bbox"], [32, 30, 30, 35])
+
     def test_apply_response_repairs_structural_crop_nobg_truncation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1636,27 +1715,31 @@ class SkillExpertRunnerTest(unittest.TestCase):
             )
             self.assertEqual(result.stdout.strip(), "ok")
 
-    def test_skill_document_requires_asset_review_first_and_no_region_review_gate(self) -> None:
+    def test_skill_document_preserves_sam3_and_makes_asset_review_optional(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in [
-            "Asset Review top 10",
-            "First review gate: Asset Review top 10",
-            "before interpreting `rendered.png`, `diff.png`, or `quality_summary.txt`",
+            "RapidOCR runs locally as a small text-boundary probe around SAM3 icon boxes",
+            "sam_icon_text_risks.json",
+            "merged into `element_analysis.elements` as locked `crop_nobg` image assets",
+            "text fully inside an icon/logo remains part of the cropped asset by default",
+            "Locked SAM3 icon bboxes are preserved",
+            "Asset Review is optional debugging for non-SAM3 crops",
+            "do not use its algorithmic ranking to reject or resize locked SAM3 bboxes",
             "asset-ai-review",
             "--prepare",
             "asset_review_top10_contact.png",
             "asset_ai_review.json",
-            "The shortlist is ordered to surface likely text/neighbor contamination first",
             "The contact sheet should show only the candidate number, `box_id`, and visual comparison panels",
             "`actual_clipped`: the visible asset is cut off",
             "`over_includes_text`: a label or other readable text is inside the asset",
             "`over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset",
             "`acceptable_crop`: the asset is visually complete",
             "Do not convert recognized icons into editable SVG",
-            "fix the bbox or switch between `crop` and `crop_nobg`",
+            "SAM3-recognized icons are locked cropped assets by default",
         ]:
             self.assertIn(required, skill)
         for forbidden in [
+            "First review gate: Asset Review top 10",
             "review-ai-review",
             "review_ai_review.json",
             "review_action_required",
@@ -1665,15 +1748,17 @@ class SkillExpertRunnerTest(unittest.TestCase):
         ]:
             self.assertNotIn(forbidden, skill)
 
-    def test_readme_quick_workflow_requires_asset_review_before_global_diff(self) -> None:
+    def test_readme_quick_workflow_uses_sam3_ocr_hint_and_optional_asset_review(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("必须运行 SAM3", readme)
         self.assertIn("sam3/sam_icon_crops.json", readme)
+        self.assertIn("sam3/sam_icon_text_risks.json", readme)
+        self.assertIn("合并并锁定 SAM3 icon 候选", readme)
+        self.assertIn("asset-ai-review` 只作为非 SAM3 crop 的可选调试工具", readme)
+        self.assertIn("SAM3 icon 默认保留", readme)
         self.assertIn("apply-response` 会直接失败", readme)
         self.assertNotIn("可选:如果当前 `.venv` 已安装 SAM3", readme)
-        asset_review_index = readme.index("运行 `asset-ai-review --prepare`")
-        global_diff_index = readme.index("再看 `rendered.png`、`diff.png`")
-        self.assertLess(asset_review_index, global_diff_index)
+        self.assertNotIn("Asset Review 通过后", readme)
         self.assertNotIn("查看 `rendered.png`、`diff.png`、`quality_report.json`，反复修正", readme)
 
     def test_prompts_forbid_svg_redraw_of_recognized_small_icons(self) -> None:
