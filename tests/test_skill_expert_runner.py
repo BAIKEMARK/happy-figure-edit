@@ -1610,6 +1610,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
             "避免 `crop_nobg` 自动扩边吃进标签",
             "正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略",
             "标签应拆成独立可编辑文字",
+            "SAM3",
+            "VLM/agent",
+            "只补漏",
+            "补漏的 icon 也必须用 `crop` 或 `crop_nobg`",
+            "不要把 SAM3 漏检的 icon 改成 `svg_self_draw`",
         ]:
             self.assertIn(required, combined)
 

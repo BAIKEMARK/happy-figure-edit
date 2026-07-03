@@ -10,6 +10,7 @@
 - 小图标、logo、pictogram、文档符号、UI glyph、头像、徽章、缩略小图、复杂小图示，默认必须用截图资产表示。
 - SVG 只用于大结构：边框、面板、箭头、连接线、分隔线、表格线、标签文字，以及极简单的圆、矩形、基础多边形。
 - 禁止把已经识别的小 icon 转成可编辑 SVG 来避免 `crop_nobg` 自动扩边吃进标签；正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
+- SAM3 负责自动识别 icon 候选；VLM/agent 只补漏。补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
 - 图标截图必须完整、紧凑，并尽量不含标签；标签应拆成独立可编辑文字。
 
 输出必须符合 `happyfigure.edit.element_analysis.v1`。
@@ -30,6 +31,8 @@
 - 先问：这个对象能否用少量 SVG primitive 忠实重绘，并保持轮廓、线条拓扑、内部间距和可识别语义？
 - 如果不能，标成独立 raster asset（`crop` 或 `crop_nobg`），即使它不是照片、截图或热图。
 - 不要把“图标”默认当成可编辑 SVG。科研流程图里的图标常常是复杂 raster-like glyph。
+- SAM3 已经标出的 icon 会在 `apply-response` 时并入 `element_analysis.elements`；VLM/agent 只补漏，不负责把 icon 手绘成 SVG。
+- 补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
 - 禁止把已经识别的小 icon 转成可编辑 SVG，尤其不能用这种方式规避 `crop_nobg` 自动扩边吃进标签、线条或边框的问题。
 - 裁切 icon 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略：截图资产要完整、紧凑、尽量不含标签；标签应拆成独立可编辑文字。
 - 出现嵌套文档形状、折角、扫描框、OCR 括角、图表坐标轴、微型网络图、UI 控件、齿轮、搜索、问号、人物插画、阴影/描边/渐变等内部细节时，标成独立 raster asset。
