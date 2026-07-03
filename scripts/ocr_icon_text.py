@@ -39,7 +39,7 @@ def build_icon_text_risks(
         risks: list[str] = []
         classified_regions = []
         for region in text_regions:
-            placement = classify_text_bbox(region["bbox"], [int(v) for v in bbox])
+            placement = classify_text_bbox(region["bbox"], [int(v) for v in bbox], text=region.get("text", ""))
             classified = dict(region)
             classified["placement"] = placement
             classified_regions.append(classified)
@@ -105,7 +105,7 @@ def normalize_ocr_output(output: Any, *, offset: tuple[int, int], min_score: flo
     return regions
 
 
-def classify_text_bbox(text_xyxy: list[int], icon_xywh: list[int]) -> str:
+def classify_text_bbox(text_xyxy: list[int], icon_xywh: list[int], *, text: str = "") -> str:
     icon_xyxy = xywh_to_xyxy(icon_xywh)
     text_area = area_xyxy(text_xyxy)
     if text_area <= 0:
@@ -114,6 +114,8 @@ def classify_text_bbox(text_xyxy: list[int], icon_xywh: list[int]) -> str:
     overlap_ratio = overlap / text_area
     if overlap_ratio >= 0.85:
         return "inside_icon"
+    if is_single_character_ocr(text):
+        return "glyph_like_single_character"
     if overlap_ratio >= MIN_BOUNDARY_OVERLAP_RATIO and overlap_depth(text_xyxy, icon_xyxy) >= MIN_BOUNDARY_OVERLAP_DEPTH_PX:
         return "crosses_icon_boundary"
     return "outside_nearby"
@@ -173,6 +175,11 @@ def overlap_depth(a: list[int], b: tuple[int, int, int, int]) -> int:
     x_overlap = max(0, min(int(a[2]), int(b[2])) - max(int(a[0]), int(b[0])))
     y_overlap = max(0, min(int(a[3]), int(b[3])) - max(int(a[1]), int(b[1])))
     return min(x_overlap, y_overlap)
+
+
+def is_single_character_ocr(text: str) -> bool:
+    compact = "".join(str(text).split())
+    return len(compact) == 1
 
 
 def add_unique(values: list[str], value: str) -> None:

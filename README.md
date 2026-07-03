@@ -105,7 +105,7 @@ outputs/example_work/expert_response.json
 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。脚本会写出 `sam_regions.json`、调试用的
 `sam_overlay.png`、`sam_icon_crops.json` 和 `sam_icon_text_risks.json`;其中
 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json`
-来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的文字标成疑点；轻微贴边不算复核；它不修改 SAM3 bbox。
+来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的多字符文字标成疑点；轻微贴边和单字符图形误识别不算复核；它不修改 SAM3 bbox。
 后续 `apply-response` 会强制读取
 `outputs/example_work/sam3/sam_icon_crops.json`,把这些 icon 候选并入最终
 `element_analysis.elements` 并标记为锁定的 SAM3 crop,因此正常检查只看统一的 `outputs/example_work/element_overlay.png`,
