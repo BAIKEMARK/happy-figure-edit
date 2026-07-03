@@ -1,0 +1,27 @@
+{
+  "sam3_runtime_root": {
+    "darwin": "/Users/zdl/project/drawai/.local/drawai_runtime",
+    "linux": "/opt/drawai/.local/drawai_runtime",
+    "windows": "C:/drawai/.local/drawai_runtime"
+  },
+  "python": {
+    "darwin": "/Users/zdl/project/drawai/.local/drawai_runtime/.venv/bin/python",
+    "linux": "/opt/drawai/.local/drawai_runtime/.venv/bin/python",
+    "windows": "C:/drawai/.local/drawai_runtime/.venv/Scripts/python.exe"
+  },
+  "device": {
+    "darwin": "cpu",
+    "linux": "auto",
+    "windows": "auto"
+  },
+  "prompts": [
+    {"id": "icon", "text": "icon", "confidence_threshold": 0.30},
+    {"id": "picture", "text": "picture", "confidence_threshold": 0.30},
+    {"id": "arrow", "text": "arrow", "confidence_threshold": 0.30},
+    {"id": "border", "text": "border", "confidence_threshold": 0.30},
+    {"id": "content_box", "text": "content box", "confidence_threshold": 0.15},
+    {"id": "grid", "text": "grid", "confidence_threshold": 0.30}
+  ],
+  "max_masks": 80,
+  "merge_threshold": 0.0
+}

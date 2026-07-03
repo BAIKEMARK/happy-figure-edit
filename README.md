@@ -98,6 +98,21 @@ outputs/example_work/expert_response.json
 .venv/bin/python outputs/example_work/build_expert_response.py
 ```
 
+可选:如果本机已经配置了 drawai 的 SAM3 runtime,可以先用 SAM3 找 icon/图片等候选框,
+再把 `sam_regions.json` 和 `sam_overlay.png` 当作手写 `expert_response.json` 的 bbox 参考。
+它只是拆图辅助,不会替代 agent 对元素策略和边界的判断。
+
+```bash
+/Users/zdl/project/drawai/.local/drawai_runtime/.venv/bin/python scripts/sam_segment.py \
+  --image /path/to/input.png \
+  --out-dir outputs/example_work/sam3 \
+  --prompts icon
+```
+
+跨平台配置从 `config/sam3_runtime.example.json` 复制为 `config/sam3_runtime.json`,
+分别填写 `darwin`、`linux`、`windows` 下的 runtime 路径、Python 路径和 device。
+也可以直接用 `--sam3-runtime-root`、`--device`、`--prompts` 覆盖配置。
+
 应用 expert response:
 
 ```bash
@@ -176,5 +191,5 @@ outputs/example_work/expert_response.json
 
 ## 当前限制
 
-- 没有绑定外部视觉模型 API；高质量重建由 Codex agent 读图后生成 `expert_response.json`。
+- 外部视觉/分割模型只作为可选辅助；高质量重建仍由 Codex agent 读图后生成 `expert_response.json`。
 - OCR 和坐标判断需要人工式迭代，复杂图可能需要多轮修正。

@@ -63,6 +63,7 @@ Execution discipline:
    - Identify titles, labels, section containers, panels, tables, axes, nodes, arrows, legends, callouts, icons, logos, screenshots, photos, heatmaps, and dense plots.
    - Follow `prompts/expert_structure.md` as the single source of truth for `svg_self_draw` vs raster asset decisions.
    - Split complex visual glyphs, miniature diagrams, screenshots, dense plots, and other high-entropy local units into their own `crop` or `crop_nobg` elements.
+   - Optional SAM3 outputs (`sam_regions.json` and `sam_overlay.png`) can be used as bbox hints for icons and dense visual units, but the expert still decides the final element boundaries and asset strategy.
    - Estimate each element bbox as integer pixels `[x, y, w, h]` in the original canvas coordinate system.
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable whenever they can be faithfully redrawn.
 
