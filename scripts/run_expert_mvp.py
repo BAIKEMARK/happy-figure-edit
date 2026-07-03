@@ -310,6 +310,7 @@ def write_element_overlay(out_dir: Path, analysis: dict[str, Any]) -> Path:
         label = f"{box_id} {kind} {strategy}".strip()
         label_y = y - 28 if y >= 28 else y + 4
         draw_overlay_label(draw, (x + 4, label_y), label, font, color=color[:3] + (230,))
+        draw_ocr_boundary_risk_overlay(draw, element, line_width, font)
 
     draw_overlay_label(
         draw,
@@ -334,6 +335,71 @@ def element_overlay_color(element: dict[str, Any]) -> tuple[int, int, int, int]:
     if kind == "container":
         return (16, 185, 129, 255)
     return (34, 197, 94, 255)
+
+
+def draw_ocr_boundary_risk_overlay(
+    draw: ImageDraw.ImageDraw,
+    element: dict[str, Any],
+    line_width: int,
+    font: ImageFont.ImageFont,
+) -> None:
+    if not element_has_ocr_boundary_risk(element):
+        return
+    bbox = element.get("bbox")
+    if not valid_bbox_xywh(bbox):
+        return
+    x, y, w, h = bbox
+    risk_color = (239, 68, 68, 255)
+    draw.rectangle([x, y, x + w, y + h], outline=risk_color, width=max(line_width + 2, 4))
+    draw_overlay_label(
+        draw,
+        (x + 4, y + 4),
+        "OCR_RISK",
+        font,
+        color=(239, 68, 68, 235),
+    )
+    for text_bbox in ocr_boundary_text_bboxes(element):
+        tx1, ty1, tx2, ty2 = text_bbox
+        draw.rectangle([tx1, ty1, tx2, ty2], outline=risk_color, width=max(line_width + 1, 3))
+
+
+def element_has_ocr_boundary_risk(element: dict[str, Any]) -> bool:
+    risk = element.get("ocr_text_risk")
+    if not isinstance(risk, dict):
+        return False
+    risks = risk.get("risks")
+    return isinstance(risks, list) and "text_crosses_icon_boundary" in risks
+
+
+def ocr_boundary_text_bboxes(element: dict[str, Any]) -> list[list[int]]:
+    risk = element.get("ocr_text_risk")
+    if not isinstance(risk, dict):
+        return []
+    regions = risk.get("text_regions")
+    if not isinstance(regions, list):
+        return []
+    bboxes: list[list[int]] = []
+    for region in regions:
+        if not isinstance(region, dict) or region.get("placement") != "crosses_icon_boundary":
+            continue
+        bbox = region.get("bbox")
+        if (
+            isinstance(bbox, list)
+            and len(bbox) == 4
+            and all(isinstance(value, int) for value in bbox)
+        ):
+            bboxes.append(bbox)
+    return bboxes
+
+
+def valid_bbox_xywh(bbox: Any) -> bool:
+    return (
+        isinstance(bbox, list)
+        and len(bbox) == 4
+        and all(isinstance(value, int) for value in bbox)
+        and bbox[2] > 0
+        and bbox[3] > 0
+    )
 
 
 def write_baseline_analysis(info: ImageInfo, out_dir: Path) -> Path:
@@ -455,18 +521,32 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
     if not isinstance(sam_elements, list):
         raise ValueError("sam_icon_crops.json elements must be a list")
     text_risks = read_sam3_icon_text_risks(out_dir)
-    existing_ids = {
-        element.get("box_id")
-        for element in elements
-        if isinstance(element, dict) and isinstance(element.get("box_id"), str)
-    }
-    merged = 0
+    sam_by_id: dict[str, dict[str, Any]] = {}
     for index, element in enumerate(sam_elements):
         if not isinstance(element, dict):
             raise ValueError(f"sam_icon_crops element {index} must be an object")
         box_id = element.get("box_id")
         if not isinstance(box_id, str) or not box_id:
             raise ValueError(f"sam_icon_crops element {index} must contain box_id")
+        sam_by_id[box_id] = element
+    existing_ids = {
+        element.get("box_id")
+        for element in elements
+        if isinstance(element, dict) and isinstance(element.get("box_id"), str)
+    }
+    reviewed_overrides = 0
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        box_id = element.get("box_id")
+        if not isinstance(box_id, str) or box_id not in sam_by_id:
+            continue
+        if apply_sam3_metadata_to_existing_element(element, sam_by_id[box_id], text_risks.get(box_id)):
+            reviewed_overrides += 1
+
+    merged = 0
+    for index, element in enumerate(sam_elements):
+        box_id = element.get("box_id")
         if box_id in existing_ids:
             continue
         candidate = dict(element)
@@ -485,11 +565,49 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
         elements.append(candidate)
         existing_ids.add(box_id)
         merged += 1
-    if merged:
+    if merged or reviewed_overrides:
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
-            notes.append(f"Merged {merged} SAM3 icon crop candidates from {path.relative_to(out_dir)}.")
+            if merged:
+                notes.append(f"Merged {merged} SAM3 icon crop candidates from {path.relative_to(out_dir)}.")
+            if reviewed_overrides:
+                notes.append(f"Applied {reviewed_overrides} AI/VLM-reviewed SAM3 bbox override(s).")
     return merged
+
+
+def apply_sam3_metadata_to_existing_element(
+    element: dict[str, Any],
+    sam_element: dict[str, Any],
+    text_risk: dict[str, Any] | None,
+) -> bool:
+    box_id = element.get("box_id")
+    element.setdefault("kind", "icon")
+    element.setdefault("asset_strategy", "crop_nobg")
+    if element.get("asset_strategy") != "crop_nobg":
+        raise ValueError(f"SAM3 icon override {box_id} must use asset_strategy='crop_nobg'")
+    sam_bbox = sam_element.get("bbox")
+    current_bbox = element.get("bbox")
+    if not (
+        isinstance(sam_bbox, list)
+        and len(sam_bbox) == 4
+        and all(isinstance(value, int) for value in sam_bbox)
+    ):
+        return False
+    if text_risk is not None:
+        element["ocr_text_risk"] = text_risk
+    element.setdefault("sam3_region_id", sam_element.get("sam3_region_id"))
+    element.setdefault("score", sam_element.get("score"))
+    if current_bbox == sam_bbox:
+        element.setdefault("source", "sam3")
+        element.setdefault("locked_by", "sam3")
+        element.setdefault("review_policy", "preserve_bbox")
+        return False
+    element["source"] = "sam3_ai_review"
+    element["locked_by"] = "ai_review"
+    element["review_policy"] = "ai_reviewed_sam3_override"
+    element["original_sam3_bbox"] = sam_bbox
+    element.setdefault("reason", "AI/VLM reviewed and adjusted a clearly wrong SAM3 bbox.")
+    return True
 
 
 def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
@@ -846,7 +964,7 @@ def validate_asset_strategy_policy(response: dict[str, Any], analysis: dict[str,
             "simplify",
             "approx",
             "approximate",
-            "reconstructed manually",
+            "hand-drawn reconstruction",
             "editable geometry",
             "line art",
             "简化",

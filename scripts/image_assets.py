@@ -182,8 +182,10 @@ def repair_crop_nobg_boundaries(
 def is_locked_sam3_icon(element: dict[str, Any]) -> bool:
     return (
         element.get("source") == "sam3"
+        or element.get("source") == "sam3_ai_review"
         or element.get("locked_by") == "sam3"
         or element.get("review_policy") == "preserve_bbox"
+        or element.get("review_policy") == "ai_reviewed_sam3_override"
     )
 
 

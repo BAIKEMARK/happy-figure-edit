@@ -10,7 +10,7 @@
 - SVG 只用于大结构：边框、面板、箭头、连接线、分隔线、表格线、标签文字，以及极简单的圆、矩形、基础多边形。
 - 禁止把已经识别的小 icon 转成可编辑 SVG 来避免 `crop_nobg` 自动扩边吃进标签；非 SAM3 crop 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
 - SAM3 负责自动识别 icon 候选；VLM/agent 只补漏和处理少量歧义。补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
-- `sam_icon_text_risks.json` 只是 RapidOCR 局部文字边界提示：icon/logo 内部文字默认保留在截图资产里，bbox 外文字只记录不触发复核，只有明显跨入 bbox 的多字符文字才需要人工/VLM 判断是否拆成 SVG text，轻微贴边和单字符图形误识别不算。
+- `sam_icon_text_risks.json` 只是 RapidOCR 局部文字边界提示：icon/logo 内部文字默认保留在截图资产里，bbox 外文字只记录不触发复核，只有明显跨入 bbox 的多字符文字才需要 agent/VLM 判断是否拆成 SVG text，轻微贴边和单字符图形误识别不算。
 - 图标截图必须完整、紧凑，并尽量不含标签；标签应拆成独立可编辑文字。
 - 只允许使用证据包明确允许的本地 assets 路径。
 - 禁止外部 URL、绝对路径、`file://`、base64、`<style>`、filter、mask、clipPath、foreignObject、textPath、symbol、use。

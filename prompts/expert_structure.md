@@ -11,7 +11,7 @@
 - SVG 只用于大结构：边框、面板、箭头、连接线、分隔线、表格线、标签文字，以及极简单的圆、矩形、基础多边形。
 - 禁止把已经识别的小 icon 转成可编辑 SVG 来避免 `crop_nobg` 自动扩边吃进标签；非 SAM3 crop 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
 - SAM3 负责自动识别 icon 候选；VLM/agent 只补漏和处理少量歧义。补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
-- `sam_icon_text_risks.json` 只是 RapidOCR 局部文字边界提示：icon/logo 内部文字默认保留在截图资产里，bbox 外文字只记录不触发复核，只有明显跨入 bbox 的多字符文字才需要人工/VLM 判断是否拆成 SVG text，轻微贴边和单字符图形误识别不算。
+- `sam_icon_text_risks.json` 只是 RapidOCR 局部文字边界提示：icon/logo 内部文字默认保留在截图资产里，bbox 外文字只记录不触发复核，只有明显跨入 bbox 的多字符文字才需要 agent/VLM 判断是否拆成 SVG text，轻微贴边和单字符图形误识别不算。
 - 图标截图必须完整、紧凑，并尽量不含标签；标签应拆成独立可编辑文字。
 
 输出必须符合 `happyfigure.edit.element_analysis.v1`。
@@ -35,7 +35,7 @@
 - SAM3 已经标出的 icon 会在 `apply-response` 时并入 `element_analysis.elements` 并锁定 bbox；VLM/agent 只补漏或处理少量 OCR/SAM3 歧义，不负责把 icon 手绘成 SVG。
 - 补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
 - 禁止把已经识别的小 icon 转成可编辑 SVG，尤其不能用这种方式规避 `crop_nobg` 自动扩边吃进标签、线条或边框的问题。
-- 非 SAM3 icon 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略：截图资产要完整、紧凑、尽量不含标签；标签应拆成独立可编辑文字。SAM3 icon 只有在统一 overlay 明显显示切错、漏合并或包含外部 label 时才改。
+- 非 SAM3 icon 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略：截图资产要完整、紧凑、尽量不含标签；标签应拆成独立可编辑文字。SAM3 icon 只有在统一 overlay 明显显示切错、漏合并或包含外部 label 时才改；修正时复用同一个 `SAM_ICON_###` id。
 - 出现嵌套文档形状、折角、扫描框、OCR 括角、图表坐标轴、微型网络图、UI 控件、齿轮、搜索、问号、人物插画、阴影/描边/渐变等内部细节时，标成独立 raster asset。
 - 只有由一两个 primitive 构成的简单符号才保留为 `svg_self_draw`，例如普通圆点、单线箭头、加减号、复选框、简单规则表格。
 - 选择 `crop` 还是 `crop_nobg` 是第二层判断：背景、卡片、阴影、底色或缩略图内容必须保留时用 `crop`；只有前景可分离且背景可由 SVG 忠实重绘时用 `crop_nobg`。

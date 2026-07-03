@@ -183,7 +183,14 @@ class SkillExpertRunnerTest(unittest.TestCase):
                                 "score": 0.91,
                                 "needs_review": True,
                                 "risks": ["text_crosses_icon_boundary"],
-                                "text_regions": [],
+                                "text_regions": [
+                                    {
+                                        "text": "Label",
+                                        "score": 0.96,
+                                        "bbox": [28, 18, 55, 34],
+                                        "placement": "crosses_icon_boundary",
+                                    }
+                                ],
                             }
                         ],
                     },
@@ -243,6 +250,97 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("Report Dependencies", report)
             self.assertTrue((out_dir / "quality_report.json").exists())
             self.assertTrue((out_dir / "quality_summary.txt").exists())
+            with Image.open(out_dir / "element_overlay.png") as overlay:
+                pixels = overlay.convert("RGBA")
+                red_pixels = sum(
+                    1
+                    for px in range(25, 59)
+                    for py in range(15, 43)
+                    if pixels.getpixel((px, py))[0] > 200
+                    and pixels.getpixel((px, py))[1] < 120
+                    and pixels.getpixel((px, py))[2] < 120
+                )
+                self.assertGreater(red_pixels, 20)
+
+    def test_apply_response_allows_ai_reviewed_sam3_bbox_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            image = Image.new("RGB", (120, 80), "white")
+            draw = ImageDraw.Draw(image)
+            draw.rectangle([30, 20, 49, 39], fill="black")
+            image.save(image_path)
+            out_dir = root / "run"
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)],
+                check=True,
+            )
+            sam3_dir = out_dir / "sam3"
+            sam3_dir.mkdir()
+            (sam3_dir / "sam_icon_crops.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                        "elements": [
+                            {
+                                "box_id": "SAM_ICON_001",
+                                "kind": "icon",
+                                "bbox": [30, 20, 20, 20],
+                                "asset_strategy": "crop_nobg",
+                                "source": "sam3",
+                                "sam3_region_id": "icon_001",
+                                "score": 0.91,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "AI adjusted a visibly wrong SAM3 bbox.",
+                            "elements": [
+                                {
+                                    "box_id": "SAM_ICON_001",
+                                    "bbox": [28, 18, 24, 24],
+                                    "kind": "icon",
+                                    "asset_strategy": "crop_nobg",
+                                    "reason": "AI/VLM corrected the SAM3 bbox because the unified overlay showed a clear miss.",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                        "notes": ["AI/VLM may override a clearly bad SAM3 bbox by reusing the SAM_ICON id."],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
+            sam_icons = [element for element in analysis["elements"] if element.get("box_id") == "SAM_ICON_001"]
+            self.assertEqual(len(sam_icons), 1)
+            sam_icon = sam_icons[0]
+            self.assertEqual(sam_icon["bbox"], [28, 18, 24, 24])
+            self.assertEqual(sam_icon["original_sam3_bbox"], [30, 20, 20, 20])
+            self.assertEqual(sam_icon["source"], "sam3_ai_review")
+            self.assertEqual(sam_icon["locked_by"], "ai_review")
+            self.assertEqual(sam_icon["review_policy"], "ai_reviewed_sam3_override")
+            repair = json.loads((out_dir / "crop_repair_report.json").read_text(encoding="utf-8"))
+            self.assertIn("SAM_ICON_001", {row["box_id"] for row in repair["skipped"]})
 
     def test_apply_response_requires_sam3_icon_crops_before_expert_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

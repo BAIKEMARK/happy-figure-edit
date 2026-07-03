@@ -56,7 +56,7 @@ Codex 会按 `SKILL.md` 的流程执行:
 2. 运行脚本生成运行目录、基础证据和保守兜底产物。
 3. 必须运行 SAM3 识别 icon 候选，生成 `sam3/sam_icon_crops.json`。
 4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
-5. 由 agent 结合 SAM3 候选、OCR 风险提示和原图目视拆解元素，写入 `expert_response.json`。
+5. 由 agent/VLM 结合 SAM3 候选、OCR 风险提示和原图视觉信息拆解元素，写入 `expert_response.json`。
 6. 用脚本校验 JSON、合并并锁定 SAM3 icon 候选、生成 `output.svg`、裁剪资产和视觉差异报告。
 7. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
 8. `asset-ai-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
@@ -147,7 +147,7 @@ outputs/example_work/expert_response.json
 - `outputs/example_work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
 - `outputs/example_work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
-`apply-response` 后先看原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox。只有非 SAM3 crop 需要调试时，才运行 `asset-ai-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。整体视觉确认看 `rendered.png`、`diff.png` 和 `quality_summary.txt`。
+`apply-response` 后由 agent/VLM 优先检查原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox；如果统一 overlay 明确显示 SAM3 bbox 错了，agent/VLM 可以在 `expert_response.json` 里用同名 `SAM_ICON_###` 写入修正 bbox，脚本会记录 `original_sam3_bbox` 并继续锁定这个修正结果。只有非 SAM3 crop 需要调试时，才运行 `asset-ai-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。整体视觉确认看 `rendered.png`、`diff.png` 和 `quality_summary.txt`。
 
 `report.html` 使用相对路径引用 `output.svg`、`element_overlay.png`、`rendered.png`、`diff.png`、`asset_review_tiles/` 和 `assets/`。交付目录默认只保留这些 canonical 文件，避免为同一份 `SVG` / `PPTX` 额外生成重复副本。
 
@@ -206,4 +206,4 @@ outputs/example_work/expert_response.json
 ## 当前限制
 
 - 外部视觉/分割模型只作为可选辅助；高质量重建仍由 Codex agent 读图后生成 `expert_response.json`。
-- OCR 和坐标判断需要人工式迭代，复杂图可能需要多轮修正。
+- OCR 和坐标判断需要 agent/VLM 迭代，复杂图可能需要多轮修正。
