@@ -30,8 +30,11 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
     assets_dir = out_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, Any] = {}
-    needs_rmbg = any(isinstance(element, dict) and element.get("asset_strategy") == "crop_nobg" for element in elements)
-    rmbg = RMBG2OnnxBackgroundRemover() if needs_rmbg else None
+    needs_background_removal = any(
+        isinstance(element, dict) and element.get("asset_strategy") == "crop_nobg" for element in elements
+    )
+    use_rmbg = needs_background_removal and rmbg_background_removal_enabled()
+    rmbg = RMBG2OnnxBackgroundRemover() if use_rmbg else None
 
     with Image.open(source) as original:
         width, height = original.size
@@ -55,9 +58,7 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                 continue
             cropped = original.crop((left, top, right, bottom))
             if strategy == "crop_nobg":
-                if rmbg is None:
-                    raise RuntimeError("RMBG-2.0 ONNX model is required for crop_nobg assets.")
-                cropped = rmbg.remove_background(cropped)
+                cropped = rmbg.remove_background(cropped) if rmbg is not None else remove_background_lightweight(cropped)
             filename = f"{safe_box_asset_stem(box_id)}.png"
             asset_path = assets_dir / filename
             cropped.save(asset_path)
@@ -67,8 +68,10 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                 "bbox": bbox,
                 "crop_bbox": [left, top, right - left, bottom - top],
             }
-            if strategy == "crop_nobg" and rmbg is not None:
-                asset_record["background_removal"] = rmbg.metadata()
+            if strategy == "crop_nobg":
+                asset_record["background_removal"] = (
+                    rmbg.metadata() if rmbg is not None else lightweight_background_removal_metadata()
+                )
             generated[box_id] = asset_record
 
     if not generated:
@@ -477,6 +480,10 @@ def crop_padding(element: dict[str, Any]) -> int:
     return 0
 
 
+def rmbg_background_removal_enabled() -> bool:
+    return os.environ.get("HFE_ENABLE_RMBG", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def resolve_rmbg_model_path() -> Path:
     override = os.environ.get("HFE_RMBG_MODEL_PATH")
     candidates = [Path(override).expanduser()] if override else [DEFAULT_RMBG_MODEL_PATH, *FALLBACK_RMBG_MODEL_PATHS]
@@ -490,6 +497,22 @@ def resolve_rmbg_model_path() -> Path:
         "Run `.venv/bin/python scripts/setup_rmbg.py` from the skill root, "
         "or set HFE_RMBG_MODEL_PATH to an existing ModelScope RMBG-2.0 ONNX file."
     )
+
+
+def remove_background_lightweight(image: Image.Image) -> Image.Image:
+    rgba = image.convert("RGBA")
+    mask = foreground_mask(rgba)
+    if mask.getbbox() is None:
+        mask = Image.new("L", rgba.size, 255)
+    rgba.putalpha(mask)
+    return rgba
+
+
+def lightweight_background_removal_metadata() -> dict[str, Any]:
+    return {
+        "method": "border_connected_foreground_mask",
+        "rmbg_enabled": False,
+    }
 
 
 class RMBG2OnnxBackgroundRemover:

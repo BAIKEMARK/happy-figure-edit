@@ -16,12 +16,11 @@ Run commands from the directory containing this `SKILL.md`. If `.venv/bin/python
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python scripts/setup_rmbg.py
 brew install resvg
 ```
 
 Use `.venv/bin/python` for all scripts. `resvg` is used only for `rendered.png`, `diff.png`, and the pixel-diff section of `quality_report.json`; SVG/PPTX generation still works if it is missing. RapidOCR runs locally as a small text-boundary probe around SAM3 icon boxes; it is not a full-image OCR or icon detector.
-ModelScope RMBG-2.0 ONNX is required for every `crop_nobg` asset. The setup script installs it to `.local/drawai_runtime/models/rmbg/model.onnx`; if the model or ONNX runtime is missing, `apply-response` fails instead of falling back to threshold-based background removal. Set `HFE_RMBG_MODEL_PATH` only when using an existing local ModelScope RMBG-2.0 ONNX file.
+By default, `crop_nobg` uses a fast local border-connected foreground mask. ModelScope RMBG-2.0 ONNX is optional for higher-quality icon background removal. Install it with `.venv/bin/python scripts/setup_rmbg.py`, then set `HFE_ENABLE_RMBG=1` for runs that should use RMBG. When `HFE_ENABLE_RMBG=1`, missing model, missing runtime dependency, or failed RMBG inference is a hard `apply-response` error. Set `HFE_RMBG_MODEL_PATH` only when using an existing local ModelScope RMBG-2.0 ONNX file.
 
 ## Main Workflow
 
@@ -103,9 +102,10 @@ Execution discipline:
    only for non-SAM3 crop assets. Locked SAM3 icon bboxes are preserved. It does
    not generate PPTX. Iterate on SVG quality first; PPTX export happens only in
    `package-run` after the final SVG review is acceptable.
-   Any `crop_nobg` element requires the local ModelScope RMBG-2.0 ONNX model;
-   missing model, missing runtime dependency, or failed RMBG inference is a hard
-   `apply-response` error.
+   `crop_nobg` uses fast local background removal unless `HFE_ENABLE_RMBG=1` is
+   set. With `HFE_ENABLE_RMBG=1`, the local ModelScope RMBG-2.0 ONNX model is
+   required; missing model, missing runtime dependency, or failed RMBG inference
+   is a hard `apply-response` error.
 
 7. Review the unified overlay and optional diagnostics:
 

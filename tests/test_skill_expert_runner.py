@@ -18,22 +18,6 @@ RUNNER = ROOT / "scripts" / "run_expert_mvp.py"
 SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
 
 
-def has_rmbg_model() -> bool:
-    override = os.environ.get("HFE_RMBG_MODEL_PATH")
-    candidates = [Path(override).expanduser()] if override else []
-    candidates.extend(
-        [
-            ROOT / ".local" / "drawai_runtime" / "models" / "rmbg" / "model.onnx",
-            ROOT / "models" / "rmbg" / "model.onnx",
-            ROOT / ".local" / "rmbg" / "model.onnx",
-        ]
-    )
-    return any(candidate.is_file() for candidate in candidates)
-
-
-requires_rmbg_model = unittest.skipUnless(has_rmbg_model(), "requires local RMBG-2.0 ONNX model")
-
-
 class SkillExpertRunnerTest(unittest.TestCase):
     def write_empty_sam3_icon_crops(self, out_dir: Path) -> None:
         sam3_dir = out_dir / "sam3"
@@ -67,7 +51,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
         self.assertFalse(any(name.startswith("ppt/media/") for name in names), names)
         self.assertNotIn("<p:pic>", slide)
 
-    def test_apply_response_requires_rmbg_model_for_crop_nobg_assets(self) -> None:
+    def test_apply_response_uses_lightweight_crop_nobg_when_rmbg_is_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image = root / "input.png"
@@ -114,6 +98,82 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             env = os.environ.copy()
             env["HFE_RMBG_MODEL_PATH"] = str(root / "missing-rmbg.onnx")
+            env.pop("HFE_ENABLE_RMBG", None)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(RUNNER),
+                    "apply-response",
+                    "--run-dir",
+                    str(out_dir),
+                    "--response",
+                    str(response),
+                ],
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            asset = out_dir / "assets" / "I001.png"
+            self.assertTrue(asset.is_file())
+            with Image.open(asset) as image_asset:
+                self.assertEqual(image_asset.mode, "RGBA")
+            generated = json.loads((out_dir / "generated_assets.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                generated["assets"]["I001"]["background_removal"]["method"],
+                "border_connected_foreground_mask",
+            )
+
+    def test_apply_response_requires_rmbg_model_when_rmbg_is_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            canvas = Image.new("RGB", (80, 60), "white")
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle([20, 15, 39, 34], fill="black")
+            canvas.save(image)
+            out_dir = root / "run"
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "--image", str(image), "--out-dir", str(out_dir)],
+                check=True,
+            )
+            self.write_empty_sam3_icon_crops(out_dir)
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 80, "height": 60},
+                            "strategy_summary": "Requires RMBG for foreground crop.",
+                            "elements": [
+                                {
+                                    "box_id": "I001",
+                                    "bbox": [20, 15, 20, 20],
+                                    "kind": "icon",
+                                    "asset_strategy": "crop_nobg",
+                                }
+                            ],
+                        },
+                        "svg": (
+                            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60">'
+                            '<rect x="0" y="0" width="80" height="60" fill="white"/>'
+                            '<image href="assets/I001.png" x="20" y="15" width="20" height="20"/>'
+                            "</svg>"
+                        ),
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            env = os.environ.copy()
+            env["HFE_RMBG_MODEL_PATH"] = str(root / "missing-rmbg.onnx")
+            env["HFE_ENABLE_RMBG"] = "1"
             result = subprocess.run(
                 [
                     sys.executable,
@@ -251,7 +311,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("happyfigure.edit.skill_run_status.v1", report)
             self.assertIn("element_analysis.json", report)
 
-    @requires_rmbg_model
     def test_apply_response_merges_sam3_icon_crops_into_element_overlay(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -378,7 +437,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 )
                 self.assertGreater(red_pixels, 20)
 
-    @requires_rmbg_model
     def test_apply_response_allows_ai_reviewed_sam3_bbox_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -752,7 +810,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(status["outputs"]["figma_svg"], "figma/output.figma.svg")
             self.assertEqual(status["outputs"]["figma_payload"], "figma/figma_payload.json")
 
-    @requires_rmbg_model
     def test_apply_response_materializes_crop_assets_before_svg_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1148,7 +1205,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
             self.assertIn("granularity_warnings", summary)
 
-    @requires_rmbg_model
     def test_quality_report_flags_suspicious_crop_nobg_boundary_integrity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1271,7 +1327,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("crop_nobg", result.stderr + result.stdout)
 
-    @requires_rmbg_model
     def test_apply_response_repairs_diff_detected_crop_nobg_truncation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1342,7 +1397,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(generated["assets"]["OBJ001"]["bbox"][0], repaired_x)
             self.assertTrue((out_dir / "assets" / "OBJ001.png").exists())
 
-    @requires_rmbg_model
     def test_apply_response_does_not_auto_repair_locked_sam3_icon_bbox(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1416,7 +1470,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             sam_icon = next(element for element in analysis["elements"] if element["box_id"] == "SAM_ICON_001")
             self.assertEqual(sam_icon["bbox"], [32, 30, 30, 35])
 
-    @requires_rmbg_model
     def test_apply_response_repairs_structural_crop_nobg_truncation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

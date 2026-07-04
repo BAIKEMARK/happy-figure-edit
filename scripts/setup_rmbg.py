@@ -50,7 +50,7 @@ def main() -> int:
     shutil.copy2(source, TARGET_PATH)
     size_mib = TARGET_PATH.stat().st_size / 1024 / 1024
     print(f"Saved RMBG-2.0 ONNX model to {TARGET_PATH} ({size_mib:.1f} MiB).")
-    print("crop_nobg assets now use mandatory RMBG-2.0 background removal.")
+    print("Set HFE_ENABLE_RMBG=1 to use RMBG-2.0 for crop_nobg background removal.")
     return 0
 
 
