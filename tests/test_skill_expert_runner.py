@@ -134,6 +134,37 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("RMBG-2.0 ONNX model is required", result.stderr + result.stdout)
             self.assertIn("scripts/setup_rmbg.py", result.stderr + result.stdout)
 
+    def test_rmbg_onnx_uses_modelscope_raw_alpha_without_minmax(self) -> None:
+        import numpy as np
+
+        from scripts.image_assets import RMBG2OnnxBackgroundRemover
+
+        class FakeSession:
+            def __init__(self) -> None:
+                self.batch = None
+
+            def run(self, output_names, inputs):
+                del output_names
+                self.batch = next(iter(inputs.values()))
+                alpha = np.full((1, 1, 1024, 1024), 0.25, dtype=np.float32)
+                alpha[:, :, :, 512:] = 0.75
+                return [alpha]
+
+        fake_session = FakeSession()
+        remover = RMBG2OnnxBackgroundRemover.__new__(RMBG2OnnxBackgroundRemover)
+        remover._np = np
+        remover._session = fake_session
+        remover._input_name = "input"
+        remover._output_name = "output"
+
+        result = remover.remove_background(Image.new("RGB", (1024, 1), "white"))
+
+        self.assertIsNotNone(fake_session.batch)
+        self.assertGreaterEqual(float(fake_session.batch.min()), 0.0)
+        self.assertLessEqual(float(fake_session.batch.max()), 1.0)
+        self.assertEqual(result.getpixel((128, 0))[3], 63)
+        self.assertEqual(result.getpixel((896, 0))[3], 191)
+
     def test_prompt_templates_exist(self) -> None:
         prompts_dir = ROOT / "prompts"
         expected = {
@@ -801,7 +832,6 @@ class SkillExpertRunnerTest(unittest.TestCase):
             with Image.open(crop_nobg) as nobg:
                 self.assertEqual(nobg.mode, "RGBA")
                 self.assertEqual(nobg.size, (24, 24))
-                self.assertLess(nobg.getpixel((0, 0))[3], 64)
 
             generated = json.loads((out_dir / "generated_assets.json").read_text(encoding="utf-8"))
             self.assertEqual(generated["assets"]["IMG001"]["path"], "assets/IMG001.png")

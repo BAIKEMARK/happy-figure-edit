@@ -494,8 +494,6 @@ def resolve_rmbg_model_path() -> Path:
 
 class RMBG2OnnxBackgroundRemover:
     input_size = (1024, 1024)
-    mean = (0.485, 0.456, 0.406)
-    std = (0.229, 0.224, 0.225)
 
     def __init__(self, model_path: Path | None = None) -> None:
         self.model_path = model_path or resolve_rmbg_model_path()
@@ -545,9 +543,6 @@ class RMBG2OnnxBackgroundRemover:
         original_size = rgb.size
         resized = rgb.resize(self.input_size, Image.Resampling.BILINEAR)
         arr = self._np.asarray(resized, dtype=self._np.float32) / 255.0
-        mean = self._np.asarray(self.mean, dtype=self._np.float32)
-        std = self._np.asarray(self.std, dtype=self._np.float32)
-        arr = (arr - mean) / std
         batch = self._np.expand_dims(self._np.transpose(arr, (2, 0, 1)), axis=0)
         try:
             pred = self._session.run([self._output_name], {self._input_name: batch})[0]
@@ -557,10 +552,6 @@ class RMBG2OnnxBackgroundRemover:
         alpha = self._np.asarray(pred)[0, 0, :, :]
         if float(alpha.min()) < 0.0 or float(alpha.max()) > 1.0:
             alpha = 1.0 / (1.0 + self._np.exp(-alpha))
-        alpha_min = float(alpha.min())
-        alpha_max = float(alpha.max())
-        if alpha_max > alpha_min:
-            alpha = (alpha - alpha_min) / (alpha_max - alpha_min)
         alpha = self._np.clip(alpha, 0.0, 1.0)
         mask = Image.fromarray((alpha * 255).astype(self._np.uint8)).resize(
             original_size,
