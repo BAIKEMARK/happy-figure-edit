@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
@@ -10,6 +11,14 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageChops, ImageStat
+
+
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RMBG_MODEL_PATH = SKILL_ROOT / ".local" / "drawai_runtime" / "models" / "rmbg" / "model.onnx"
+FALLBACK_RMBG_MODEL_PATHS = [
+    SKILL_ROOT / "models" / "rmbg" / "model.onnx",
+    SKILL_ROOT / ".local" / "rmbg" / "model.onnx",
+]
 
 
 def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path | None:
@@ -21,6 +30,8 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
     assets_dir = out_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, Any] = {}
+    needs_rmbg = any(isinstance(element, dict) and element.get("asset_strategy") == "crop_nobg" for element in elements)
+    rmbg = RMBG2OnnxBackgroundRemover() if needs_rmbg else None
 
     with Image.open(source) as original:
         width, height = original.size
@@ -44,16 +55,21 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                 continue
             cropped = original.crop((left, top, right, bottom))
             if strategy == "crop_nobg":
-                cropped = remove_background_alpha(cropped)
+                if rmbg is None:
+                    raise RuntimeError("RMBG-2.0 ONNX model is required for crop_nobg assets.")
+                cropped = rmbg.remove_background(cropped)
             filename = f"{safe_box_asset_stem(box_id)}.png"
             asset_path = assets_dir / filename
             cropped.save(asset_path)
-            generated[box_id] = {
+            asset_record = {
                 "path": rel(out_dir, asset_path),
                 "strategy": strategy,
                 "bbox": bbox,
                 "crop_bbox": [left, top, right - left, bottom - top],
             }
+            if strategy == "crop_nobg" and rmbg is not None:
+                asset_record["background_removal"] = rmbg.metadata()
+            generated[box_id] = asset_record
 
     if not generated:
         return None
@@ -461,28 +477,98 @@ def crop_padding(element: dict[str, Any]) -> int:
     return 0
 
 
-def remove_background_alpha(image: Image.Image) -> Image.Image:
-    rgba = image.convert("RGBA")
-    width, height = rgba.size
-    if width == 0 or height == 0:
+def resolve_rmbg_model_path() -> Path:
+    override = os.environ.get("HFE_RMBG_MODEL_PATH")
+    candidates = [Path(override).expanduser()] if override else [DEFAULT_RMBG_MODEL_PATH, *FALLBACK_RMBG_MODEL_PATHS]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    expected = candidates[0] if candidates else DEFAULT_RMBG_MODEL_PATH
+    raise RuntimeError(
+        "RMBG-2.0 ONNX model is required for crop_nobg assets. "
+        f"Expected model at {expected}. "
+        "Run `.venv/bin/python scripts/setup_rmbg.py` from the skill root, "
+        "or set HFE_RMBG_MODEL_PATH to an existing ModelScope RMBG-2.0 ONNX file."
+    )
+
+
+class RMBG2OnnxBackgroundRemover:
+    input_size = (1024, 1024)
+    mean = (0.485, 0.456, 0.406)
+    std = (0.229, 0.224, 0.225)
+
+    def __init__(self, model_path: Path | None = None) -> None:
+        self.model_path = model_path or resolve_rmbg_model_path()
+        try:
+            import numpy as np
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise RuntimeError(
+                "RMBG-2.0 ONNX model is required for crop_nobg assets, but its runtime dependencies are missing. "
+                "Run `.venv/bin/python -m pip install -r requirements.txt` and then "
+                "`.venv/bin/python scripts/setup_rmbg.py`."
+            ) from exc
+
+        self._np = np
+        self._ort = ort
+        sess_options = ort.SessionOptions()
+        sess_options.log_severity_level = 3
+        preferred = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        available = ort.get_available_providers()
+        providers = [provider for provider in preferred if provider in available]
+        if not providers:
+            providers = available
+        if not providers:
+            raise RuntimeError(
+                "RMBG-2.0 ONNX model is required for crop_nobg assets, but onnxruntime exposes no execution providers."
+            )
+        try:
+            self._session = ort.InferenceSession(str(self.model_path), providers=providers, sess_options=sess_options)
+        except Exception as exc:
+            raise RuntimeError(
+                "Failed to load RMBG-2.0 ONNX model for crop_nobg assets. "
+                f"Model path: {self.model_path}. "
+                "Re-run `.venv/bin/python scripts/setup_rmbg.py` or set HFE_RMBG_MODEL_PATH to a valid ONNX file."
+            ) from exc
+        self._input_name = self._session.get_inputs()[0].name
+        self._output_name = self._session.get_outputs()[0].name
+
+    def metadata(self) -> dict[str, Any]:
+        return {
+            "method": "rmbg2_onnx_modelscope",
+            "model_path": str(self.model_path),
+            "providers": list(self._session.get_providers()),
+        }
+
+    def remove_background(self, image: Image.Image) -> Image.Image:
+        rgb = image.convert("RGB")
+        original_size = rgb.size
+        resized = rgb.resize(self.input_size, Image.Resampling.BILINEAR)
+        arr = self._np.asarray(resized, dtype=self._np.float32) / 255.0
+        mean = self._np.asarray(self.mean, dtype=self._np.float32)
+        std = self._np.asarray(self.std, dtype=self._np.float32)
+        arr = (arr - mean) / std
+        batch = self._np.expand_dims(self._np.transpose(arr, (2, 0, 1)), axis=0)
+        try:
+            pred = self._session.run([self._output_name], {self._input_name: batch})[0]
+        except Exception as exc:
+            raise RuntimeError("RMBG-2.0 ONNX inference failed while materializing crop_nobg assets.") from exc
+
+        alpha = self._np.asarray(pred)[0, 0, :, :]
+        if float(alpha.min()) < 0.0 or float(alpha.max()) > 1.0:
+            alpha = 1.0 / (1.0 + self._np.exp(-alpha))
+        alpha_min = float(alpha.min())
+        alpha_max = float(alpha.max())
+        if alpha_max > alpha_min:
+            alpha = (alpha - alpha_min) / (alpha_max - alpha_min)
+        alpha = self._np.clip(alpha, 0.0, 1.0)
+        mask = Image.fromarray((alpha * 255).astype(self._np.uint8)).resize(
+            original_size,
+            Image.Resampling.BILINEAR,
+        )
+        rgba = rgb.convert("RGBA")
+        rgba.putalpha(mask)
         return rgba
-    pixels = rgba.load()
-    samples = [
-        pixels[0, 0],
-        pixels[width - 1, 0],
-        pixels[0, height - 1],
-        pixels[width - 1, height - 1],
-    ]
-    bg = tuple(round(sum(pixel[channel] for pixel in samples) / len(samples)) for channel in range(3))
-    threshold = 36
-    for y in range(height):
-        for x in range(width):
-            r, g, b, a = pixels[x, y]
-            if abs(r - bg[0]) + abs(g - bg[1]) + abs(b - bg[2]) <= threshold:
-                pixels[x, y] = (r, g, b, 0)
-            else:
-                pixels[x, y] = (r, g, b, a)
-    return rgba
 
 
 def foreground_mask(image: Image.Image) -> Image.Image:

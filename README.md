@@ -37,10 +37,12 @@ cd happy-figure-edit
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/setup_rmbg.py
 brew install resvg
 ```
 
 `resvg` 用于生成 SVG 渲染图和视觉差异报告。如果没有安装 `resvg`，仍然可以生成 `output.svg` 和 `output.pptx`，只是 `quality_report.json` 里的像素差异会标记为不可用。
+`scripts/setup_rmbg.py` 会从 ModelScope 下载 RMBG-2.0 ONNX，并保存到 `.local/drawai_runtime/models/rmbg/model.onnx`。`crop_nobg` 必须使用这个模型抠背景；如果模型、`onnxruntime` 或推理过程不可用，`apply-response` 会直接失败，不再退回到四角取色阈值扣背景。已有本地模型时可用 `HFE_RMBG_MODEL_PATH=/path/to/model.onnx` 覆盖。
 
 ## 在 Codex 里怎么用
 
@@ -133,6 +135,10 @@ outputs/example_work/expert_response.json
   --response outputs/example_work/expert_response.json
 ```
 
+如果 `expert_response.json` 或 SAM3 候选里包含 `crop_nobg`，这一步会强制加载
+ModelScope RMBG-2.0 ONNX 做背景移除。缺模型、缺依赖或模型加载/推理失败都会作为
+硬错误报出；只有纯 `crop` / `svg_self_draw` 响应不需要加载 RMBG。
+
 成功后重点看这些文件:
 
 - `outputs/example_work/output.svg`: 可编辑 SVG。
@@ -168,7 +174,7 @@ outputs/example_work/expert_response.json
 | 策略 | 用途 |
 | --- | --- |
 | `svg_self_draw` | 文字、标题、框、面板、表格、坐标轴、箭头、简单几何；用 SVG 重绘，保持可编辑 |
-| `crop_nobg` | 可分离且背景可由 SVG 忠实重绘的前景截图资产；bbox 只包对象本身 |
+| `crop_nobg` | 可分离且背景可由 SVG 忠实重绘的前景截图资产；bbox 只包对象本身；必须安装 ModelScope RMBG-2.0 ONNX |
 | `crop` | 照片、截图、热图、纹理、3D 渲染、统计图等密集位图；整块裁切保背景 |
 
 判定顺序:

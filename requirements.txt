@@ -8,6 +8,7 @@ timm==1.0.21
 opencv-python==4.11.0.86
 rapidocr==3.9.1
 onnxruntime==1.19.2
+modelscope==1.37.1
 urllib3<2
 ftfy==6.1.1
 regex
