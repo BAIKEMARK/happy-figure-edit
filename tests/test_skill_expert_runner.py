@@ -226,27 +226,28 @@ class SkillExpertRunnerTest(unittest.TestCase):
         self.assertEqual(result.getpixel((896, 0))[3], 191)
 
     def test_prompt_templates_exist(self) -> None:
-        prompts_dir = ROOT / "prompts"
+        references_dir = ROOT / "references"
         expected = {
-            "expert_structure.md": ["原图结构", "element_analysis.json", "svg_self_draw"],
-            "expert_svg.md": ["output.svg", "viewBox", "PPTX"],
+            "asset_strategy.md": ["原图结构", "element_analysis.json", "svg_self_draw"],
+            "expert_response_contract.md": ["output.svg", "viewBox", "PPTX"],
+            "reconstruction_workflow.md": ["sam_icon_crops.json", "Asset Review", "element_overlay.png"],
         }
         for filename, required_texts in expected.items():
-            text = (prompts_dir / filename).read_text(encoding="utf-8")
+            text = (references_dir / filename).read_text(encoding="utf-8")
             for required in required_texts:
                 self.assertIn(required, text)
 
     def test_skill_workflow_keeps_runner_commands_constrained(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in [
-            "Keep the shell working directory at the directory containing this `SKILL.md`",
-            "Do not `cd` into `outputs/<image-stem>_work`",
-            "Do not inspect `scripts/`, `_vendor/`, or converter source during a normal reconstruction",
-            ".venv/bin/python scripts/sam_segment.py",
+            "Run commands from the directory containing this `SKILL.md`",
+            "Do not `cd` into the work directory",
+            "Do not inspect `src/`, `scripts/`, or the packaged `_vendor` converter source",
+            "hfe segment-icons",
             "Run required SAM3 icon detection",
             "Missing `sam_icon_crops.json` is a hard",
-            ".venv/bin/python outputs/<image-stem>_work/build_expert_response.py",
-            "Re-run `apply-response` from the skill root",
+            "hfe apply",
+            "Re-run `hfe apply` after each expert response update",
         ]:
             self.assertIn(required, skill)
         self.assertNotIn("Optional SAM3", skill)
@@ -1989,15 +1990,16 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
     def test_skill_document_preserves_sam3_and_makes_asset_review_optional(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        workflow_ref = (ROOT / "references" / "reconstruction_workflow.md").read_text(encoding="utf-8")
+        combined = skill + "\n" + workflow_ref
         for required in [
-            "RapidOCR runs locally as a small text-boundary probe around SAM3 icon boxes",
+            "RapidOCR local text-boundary hint around SAM3 icon boxes",
             "sam_icon_text_risks.json",
             "merged into `element_analysis.elements` as locked `crop_nobg` image assets",
             "text fully inside an icon/logo remains part of the cropped asset by default",
-            "Locked SAM3 icon bboxes are preserved",
-            "Asset Review is optional debugging for non-SAM3 crops",
-            "do not use its algorithmic ranking to reject or resize locked SAM3 bboxes",
-            "asset-ai-review",
+            "keeps the corrected bbox locked",
+            "Asset Review only as debugging for non-SAM3 crop assets",
+            "hfe asset-review",
             "--prepare",
             "asset_review_top10_contact.png",
             "asset_ai_review.json",
@@ -2006,10 +2008,9 @@ class SkillExpertRunnerTest(unittest.TestCase):
             "`over_includes_text`: a label or other readable text is inside the asset",
             "`over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset",
             "`acceptable_crop`: the asset is visually complete",
-            "Do not convert recognized icons into editable SVG",
-            "SAM3-recognized icons are locked cropped assets by default",
+            "Use raster `crop` or `crop_nobg` assets for icons",
         ]:
-            self.assertIn(required, skill)
+            self.assertIn(required, combined)
         for forbidden in [
             "First review gate: Asset Review top 10",
             "review-ai-review",
@@ -2026,9 +2027,9 @@ class SkillExpertRunnerTest(unittest.TestCase):
         self.assertIn("sam3/sam_icon_crops.json", readme)
         self.assertIn("sam3/sam_icon_text_risks.json", readme)
         self.assertIn("合并并锁定 SAM3 icon 候选", readme)
-        self.assertIn("asset-ai-review` 只作为非 SAM3 crop 的可选调试工具", readme)
+        self.assertIn("hfe asset-review` 只作为非 SAM3 crop 的可选调试工具", readme)
         self.assertIn("SAM3 icon 默认保留", readme)
-        self.assertIn("apply-response` 会直接失败", readme)
+        self.assertIn("hfe apply` 会直接失败", readme)
         self.assertNotIn("可选:如果当前 `.venv` 已安装 SAM3", readme)
         self.assertNotIn("Asset Review 通过后", readme)
         self.assertNotIn("查看 `rendered.png`、`diff.png`、`quality_report.json`，反复修正", readme)
@@ -2036,8 +2037,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
     def test_prompts_forbid_svg_redraw_of_recognized_small_icons(self) -> None:
         combined = "\n".join(
             [
-                (ROOT / "prompts" / "expert_structure.md").read_text(encoding="utf-8"),
-                (ROOT / "prompts" / "expert_svg.md").read_text(encoding="utf-8"),
+                (ROOT / "references" / "asset_strategy.md").read_text(encoding="utf-8"),
+                (ROOT / "references" / "expert_response_contract.md").read_text(encoding="utf-8"),
             ]
         )
         for required in [

@@ -1,0 +1,58 @@
+# Reconstruction Workflow
+
+Use this reference after `hfe prepare` and before writing `expert_response.json`.
+
+## Required Inputs
+
+- Open the original image with `view_image` at high detail.
+- Read `outputs/<image-stem>_work/evidence.json` for exact canvas width and height.
+- Do not use the initial baseline `element_overlay.png` for decomposition when it only shows the full-canvas fallback box.
+- Use the original image for visual decomposition; use CLI artifacts for validation and review.
+
+## SAM3 and OCR Hints
+
+Run `hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon` before `hfe apply`.
+
+- `sam3/sam_icon_crops.json` is required and is merged into `element_analysis.elements` as locked `crop_nobg` image assets.
+- `sam3/sam_icon_text_risks.json` is a RapidOCR local text-boundary hint around SAM3 icon boxes.
+- text fully inside an icon/logo remains part of the cropped asset by default.
+- Text outside an icon bbox is recorded as nearby context but does not trigger review by itself.
+- `text_crosses_icon_boundary` means multi-character text clearly overlaps into the icon bbox; slight edge contact and glyph-like single-character OCR are not enough.
+- VLM/agent review should only supplement missed icons or resolve a small number of SAM3/OCR ambiguities.
+- If a SAM3 bbox is clearly wrong in the unified overlay, override it by reusing the same `SAM_ICON_###` `box_id`; `hfe apply` records `original_sam3_bbox` and keeps the corrected bbox locked.
+
+## Review Loop
+
+After every `hfe apply`, review:
+
+- Original image
+- `element_overlay.png`
+- `rendered.png`
+- `diff.png`
+- `quality_summary.txt`
+- `crop_repair_report.json`
+
+Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before global pixel-diff scores. Large text/group/panel bboxes can hide missing icons, card backgrounds, and connectors.
+
+Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes or links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
+
+## Optional Asset Review
+
+Use Asset Review only for non-SAM3 crop debugging:
+
+```bash
+hfe asset-review --run-dir outputs/<image-stem>_work --prepare
+hfe asset-review --run-dir outputs/<image-stem>_work --decisions outputs/<image-stem>_work/asset_ai_decisions.json
+```
+
+The prepare step writes `asset_review_top10_contact.png` and `asset_ai_review_request.json`. The decisions step writes `asset_ai_review.json` and refreshes the quality artifacts.
+
+The contact sheet should show only the candidate number, `box_id`, and visual comparison panels. Inspect only the first 10 candidates in that pass. For every decision, provide `box_id`, `verdict`, `action_required`, `proposed_fix`, `result`, and `reason`.
+
+Use these verdicts:
+
+- `actual_clipped`: the visible asset is cut off.
+- `over_includes_text`: a label or other readable text is inside the asset.
+- `over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset.
+- `wrong_strategy`: the element should switch between `crop` and `crop_nobg`, or split into editable SVG plus a crop.
+- `acceptable_crop`: the asset is visually complete and does not contain unrelated visible content.

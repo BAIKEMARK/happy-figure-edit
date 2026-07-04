@@ -1,4 +1,44 @@
-# 高质量专家 SVG 生成
+# Expert Response Contract
+
+The response must validate against `happyfigure.edit.expert_response.v1`:
+
+```json
+{
+  "schema": "happyfigure.edit.expert_response.v1",
+  "element_analysis": {
+    "schema": "happyfigure.edit.element_analysis.v1",
+    "source": "skill_expert_agent",
+    "canvas": {"width": 1376, "height": 768},
+    "strategy_summary": "Short decomposition summary.",
+    "elements": [
+      {
+        "box_id": "T001",
+        "source_candidate_ids": ["T001"],
+        "bbox": [10, 20, 120, 32],
+        "kind": "text",
+        "asset_strategy": "svg_self_draw",
+        "confidence": "high",
+        "reason": "Readable title redrawn as editable SVG text.",
+        "evidence": ["Visible title at top left."]
+      }
+    ],
+    "review": {"status": "none", "notable_adjustments": []}
+  },
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1376\" height=\"768\" viewBox=\"0 0 1376 768\">...</svg>",
+  "notes": ["Short implementation notes."]
+}
+```
+
+Validation constraints:
+
+- `canvas.width` and `canvas.height` must match `evidence.json`.
+- Every `bbox` must be four integers inside the canvas.
+- Every element must use one of `svg_self_draw`, `crop`, or `crop_nobg`.
+- SVG root `width`, `height`, and `viewBox` must match the canvas.
+- SVG must not contain `file://`, `data:`, `base64`, external URLs, `<style>`, `<filter>`, `<mask>`, `<clipPath>`, `<foreignObject>`, `<textPath>`, `<symbol>`, or `<use>`.
+- Raster `<image>` href values must be relative `assets/<box_id>.png` paths.
+
+## SVG Generation
 
 你要根据原图和 `element_analysis.json` 输出 `output.svg`。
 

@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Sequence
+
+from . import setup_rmbg, workflow
+from .segmentation import sam3
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="hfe", description="Happy Figure Edit CLI")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    prepare = subparsers.add_parser("prepare", help="Prepare a figure reconstruction run directory")
+    prepare.add_argument("--image", required=True, help="Input image path")
+    prepare.add_argument("--run-dir", required=True, help="Output run directory")
+
+    segment = subparsers.add_parser("segment-icons", help="Run SAM3 icon candidate detection for a run")
+    segment.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
+    segment.add_argument("--prompts", default="icon", help="Comma-separated SAM3 prompt texts")
+    segment.add_argument("--skip-ocr-label-check", action="store_true", help="Skip RapidOCR icon text-risk probing")
+
+    apply = subparsers.add_parser("apply", help="Apply an expert response JSON to a run")
+    apply.add_argument("--run-dir", required=True, help="Existing run directory")
+    apply.add_argument("--response", required=True, help="Expert response JSON path")
+
+    asset_review = subparsers.add_parser("asset-review", help="Prepare or apply asset AI review decisions")
+    asset_review.add_argument("--run-dir", required=True, help="Existing run directory")
+    asset_review.add_argument("--prepare", action="store_true", help="Write review request and contact sheet")
+    asset_review.add_argument("--decisions", help="AI/VLM decision JSON for the top asset tiles")
+    asset_review.add_argument("--out", help="Output review path; defaults to <run-dir>/asset_ai_review.json")
+
+    package = subparsers.add_parser("package", help="Package a run for delivery")
+    package.add_argument("--run-dir", required=True, help="Existing run directory")
+    package.add_argument("--out-dir", required=True, help="Delivery directory")
+
+    status = subparsers.add_parser("status", help="Read a run status summary")
+    status.add_argument("--run-dir", required=True, help="Existing run directory")
+
+    subparsers.add_parser("setup-rmbg", help="Install the optional RMBG-2.0 ONNX model")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "prepare":
+        return _call_workflow(["--image", args.image, "--out-dir", args.run_dir])
+    if args.command == "segment-icons":
+        return _segment_icons(args)
+    if args.command == "apply":
+        return _call_workflow(["apply-response", "--run-dir", args.run_dir, "--response", args.response])
+    if args.command == "asset-review":
+        workflow_args = ["asset-ai-review", "--run-dir", args.run_dir]
+        if args.prepare:
+            workflow_args.append("--prepare")
+        if args.decisions:
+            workflow_args.extend(["--decisions", args.decisions])
+        if args.out:
+            workflow_args.extend(["--out", args.out])
+        return _call_workflow(workflow_args)
+    if args.command == "package":
+        return _call_workflow(["package-run", "--run-dir", args.run_dir, "--out-dir", args.out_dir])
+    if args.command == "status":
+        return _print_status(Path(args.run_dir).expanduser().resolve(strict=True))
+    if args.command == "setup-rmbg":
+        return setup_rmbg.main()
+    raise AssertionError(f"Unhandled command: {args.command}")
+
+
+def _call_workflow(argv: list[str]) -> int:
+    old_argv = sys.argv
+    try:
+        sys.argv = ["hfe", *argv]
+        return int(workflow.main())
+    finally:
+        sys.argv = old_argv
+
+
+def _segment_icons(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
+    image_path = _segment_image_path(run_dir)
+    sam_args = [
+        "--image",
+        str(image_path),
+        "--out-dir",
+        str(run_dir / "sam3"),
+        "--prompts",
+        args.prompts,
+    ]
+    if args.skip_ocr_label_check:
+        sam_args.append("--skip-ocr-label-check")
+    old_argv = sys.argv
+    try:
+        sys.argv = ["hfe segment-icons", *sam_args]
+        sam3.main()
+        return 0
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    finally:
+        sys.argv = old_argv
+
+
+def _segment_image_path(run_dir: Path) -> Path:
+    evidence = workflow.read_json(run_dir / "evidence.json")
+    image = evidence.get("image")
+    if isinstance(image, dict) and isinstance(image.get("source"), str):
+        source = Path(image["source"]).expanduser()
+        if source.is_file():
+            return source.resolve()
+    artifacts = evidence.get("artifacts")
+    if isinstance(artifacts, dict) and isinstance(artifacts.get("input_asset"), str):
+        copied = run_dir / artifacts["input_asset"]
+        if copied.is_file():
+            return copied.resolve()
+    raise FileNotFoundError(f"Cannot resolve input image for run: {run_dir}")
+
+
+def _print_status(run_dir: Path) -> int:
+    status_path = run_dir / "run_status.json"
+    summary_path = run_dir / "quality_summary.txt"
+    status = workflow.read_json(status_path) if status_path.is_file() else {}
+    payload = {
+        "schema": "happyfigure.edit.cli_status.v1",
+        "run_dir": str(run_dir),
+        "run_status": status,
+        "quality_summary": summary_path.read_text(encoding="utf-8") if summary_path.is_file() else None,
+        "outputs": {
+            "output_svg": (run_dir / "output.svg").is_file(),
+            "output_pptx": (run_dir / "output.pptx").is_file(),
+            "quality_report": (run_dir / "quality_report.json").is_file(),
+            "element_overlay": (run_dir / "element_overlay.png").is_file(),
+        },
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

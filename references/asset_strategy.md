@@ -1,4 +1,4 @@
-# 高质量专家结构分析
+# Asset Strategy
 
 你要先理解原图结构，再输出 `element_analysis.json`。
 
