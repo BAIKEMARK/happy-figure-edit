@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from . import setup_rmbg, workflow
+from . import doctor, runtime_setup, setup_rmbg, workflow
 from .segmentation import sam3
 
 
@@ -40,6 +40,16 @@ def build_parser() -> argparse.ArgumentParser:
     status = subparsers.add_parser("status", help="Read a run status summary")
     status.add_argument("--run-dir", required=True, help="Existing run directory")
 
+    doctor_parser = subparsers.add_parser("doctor", help="Check installation and runtime dependencies")
+    doctor_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    doctor_parser.add_argument("--strict", action="store_true", help="Return non-zero when optional runtime checks fail")
+
+    setup_parser = subparsers.add_parser("setup", help="Prepare local runtime config and optional models")
+    setup_parser.add_argument("--dry-run", action="store_true", help="Report actions without writing files")
+    setup_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    setup_parser.add_argument("--with-rmbg", action="store_true", help="Download optional RMBG-2.0 ONNX model")
+    setup_parser.add_argument("--strict", action="store_true", help="Return non-zero when doctor reports optional failures")
+
     subparsers.add_parser("setup-rmbg", help="Install the optional RMBG-2.0 ONNX model")
     return parser
 
@@ -65,6 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _call_workflow(["package-run", "--run-dir", args.run_dir, "--out-dir", args.out_dir])
     if args.command == "status":
         return _print_status(Path(args.run_dir).expanduser().resolve(strict=True))
+    if args.command == "doctor":
+        return doctor.main(_doctor_argv(args))
+    if args.command == "setup":
+        return runtime_setup.main(_setup_argv(args))
     if args.command == "setup-rmbg":
         return setup_rmbg.main()
     raise AssertionError(f"Unhandled command: {args.command}")
@@ -77,6 +91,28 @@ def _call_workflow(argv: list[str]) -> int:
         return int(workflow.main())
     finally:
         sys.argv = old_argv
+
+
+def _doctor_argv(args: argparse.Namespace) -> list[str]:
+    argv: list[str] = []
+    if args.json:
+        argv.append("--json")
+    if args.strict:
+        argv.append("--strict")
+    return argv
+
+
+def _setup_argv(args: argparse.Namespace) -> list[str]:
+    argv: list[str] = []
+    if args.dry_run:
+        argv.append("--dry-run")
+    if args.json:
+        argv.append("--json")
+    if args.with_rmbg:
+        argv.append("--with-rmbg")
+    if args.strict:
+        argv.append("--strict")
+    return argv
 
 
 def _segment_icons(args: argparse.Namespace) -> int:

@@ -15,19 +15,56 @@
 
 ## 安装
 
+推荐用 `uv` 一键创建虚拟环境、安装本项目，并生成本地运行时配置:
+
+```bash
+python3 tools/bootstrap_uv.py
+```
+
+默认会创建 `.venv/`。如果你希望虚拟环境目录叫 `.env/`:
+
+```bash
+python3 tools/bootstrap_uv.py --venv-dir .env
+```
+
+安装后检查环境:
+
+```bash
+.venv/bin/hfe doctor
+```
+
+如果你已经手动创建了虚拟环境，也可以直接用 `uv` 安装:
+
+```bash
+uv venv .venv
+uv pip install --python .venv/bin/python -e .
+.venv/bin/hfe setup
+.venv/bin/hfe doctor
+```
+
+没有 `uv` 时的 pip fallback:
+
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pip install -e .
+.venv/bin/hfe setup
+.venv/bin/hfe doctor
+```
+
+`hfe setup` 会创建 `config/sam3_runtime.json`。`hfe doctor` 会检查 Python 包、`hfe` 入口、`resvg`、SAM3 runtime、RapidOCR、RMBG 等依赖状态。
+
+`resvg` 用于生成 SVG 渲染图和视觉差异报告。如果没有安装 `resvg`，仍然可以生成 `output.svg` 和 `output.pptx`，只是 `quality_report.json` 里的像素差异会标记为不可用。macOS 可用:
+
+```bash
 brew install resvg
 ```
 
-`resvg` 用于生成 SVG 渲染图和视觉差异报告。如果没有安装 `resvg`，仍然可以生成 `output.svg` 和 `output.pptx`，只是 `quality_report.json` 里的像素差异会标记为不可用。
+SAM3 权重和 runtime 不随 git 仓库提交。默认路径是 `.local/drawai_runtime`，也可以用 `DRAWAI_SAM3_RUNTIME_ROOT=/path/to/runtime` 指向已有 runtime。`hfe doctor` 会报告缺失的 `source/sam3/sam3`、`models/sam3/sam3.pt` 或 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。
 
 `crop_nobg` 默认使用快速的本地边缘连通前景 mask。需要更高质量的 icon 去背景时，可以运行:
 
 ```bash
-hfe setup-rmbg
+.venv/bin/hfe setup --with-rmbg
 ```
 
 然后用 `HFE_ENABLE_RMBG=1` 开启。开启后，如果模型、`onnxruntime` 或推理过程不可用，`hfe apply` 会直接失败。已有本地模型时可用 `HFE_RMBG_MODEL_PATH=/path/to/model.onnx` 覆盖。
@@ -134,9 +171,12 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 .
 ├── SKILL.md                         # Codex Skill 入口，保持简短
 ├── pyproject.toml                   # Python package 与 hfe console script
+├── tools/bootstrap_uv.py             # fresh clone 后用 uv 一键创建环境并安装
 ├── references/                      # Agent 读图、元素策略、expert_response 契约
 ├── src/happy_figure_edit/           # 正式运行时代码
 │   ├── cli.py                       # hfe CLI
+│   ├── doctor.py                    # 安装/运行时依赖检查
+│   ├── runtime_setup.py             # 本地 runtime 配置和可选模型准备
 │   ├── workflow.py                  # prepare/apply/package 主流程
 │   ├── assets.py                    # crop/crop_nobg 资产生成
 │   ├── segmentation/                # SAM3 与 OCR 辅助
@@ -155,6 +195,8 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 hfe --help
 hfe prepare --help
 hfe package --help
+hfe doctor --json
+hfe setup --dry-run --json
 ```
 
 ## 当前限制

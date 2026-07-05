@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -35,6 +36,8 @@ class CliLayoutTest(unittest.TestCase):
             "asset-review",
             "package",
             "status",
+            "doctor",
+            "setup",
             "setup-rmbg",
         ]:
             self.assertIn(command, result.stdout)
@@ -73,6 +76,37 @@ class CliLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("Install the optional RMBG-2.0 ONNX model", result.stdout)
         self.assertNotIn("Downloading", result.stdout + result.stderr)
+
+    def test_doctor_json_reports_installation_checks(self) -> None:
+        result = self.run_module_cli("doctor", "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["schema"], "happyfigure.edit.doctor.v1")
+        check_names = {check["name"] for check in payload["checks"]}
+        for required in ["python", "package", "hfe_entrypoint", "resvg", "sam3_runtime", "rapidocr"]:
+            self.assertIn(required, check_names)
+
+    def test_setup_dry_run_reports_actions_without_installing_models(self) -> None:
+        result = self.run_module_cli("setup", "--dry-run", "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["schema"], "happyfigure.edit.setup.v1")
+        self.assertTrue(any(action["name"] == "sam3_config" for action in payload["actions"]))
+
+    def test_uv_bootstrap_help_is_available_for_fresh_clone_install(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "bootstrap_uv.py"), "--help"],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("uv", result.stdout)
+        self.assertIn("--venv-dir", result.stdout)
 
 
 if __name__ == "__main__":

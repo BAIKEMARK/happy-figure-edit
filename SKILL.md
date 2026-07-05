@@ -14,13 +14,20 @@ The `hfe` CLI prepares evidence, validates `expert_response.json`, materializes 
 Run commands from the directory containing this `SKILL.md`.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip install -e .
-brew install resvg
+python3 tools/bootstrap_uv.py
+.venv/bin/hfe doctor
 ```
 
-Use `.venv/bin/python -m happy_figure_edit.cli ...` if the editable `hfe` console script is not on PATH. `resvg` only powers `rendered.png`, `diff.png`, and pixel-diff metrics; SVG/PPTX generation still works without it. Use `hfe setup-rmbg` and `HFE_ENABLE_RMBG=1` only when higher-quality RMBG icon background removal is needed.
+If `uv` is unavailable, use:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+.venv/bin/hfe setup
+.venv/bin/hfe doctor
+```
+
+Use `.venv/bin/python -m happy_figure_edit.cli ...` if the editable `hfe` console script is not on PATH. `resvg` only powers `rendered.png`, `diff.png`, and pixel-diff metrics; SVG/PPTX generation still works without it. Use `.venv/bin/hfe setup --with-rmbg` and `HFE_ENABLE_RMBG=1` only when higher-quality RMBG icon background removal is needed. If `hfe doctor` reports missing SAM3 runtime paths, stop and install or link the runtime before reconstruction.
 
 ## Hard Failure Policy
 
