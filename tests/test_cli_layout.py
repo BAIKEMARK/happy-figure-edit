@@ -32,6 +32,7 @@ class CliLayoutTest(unittest.TestCase):
         for command in [
             "prepare",
             "segment-icons",
+            "detect-text",
             "apply",
             "asset-review",
             "package",
@@ -109,6 +110,14 @@ class CliLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("uv", result.stdout)
         self.assertIn("--with-sam3", result.stdout)
+
+    def test_detect_text_help_is_available(self) -> None:
+        result = self.run_module_cli("detect-text", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("--run-dir", result.stdout)
+        self.assertIn("--text-score", result.stdout)
+        self.assertIn("--no-overlay", result.stdout)
 
 
 if __name__ == "__main__":

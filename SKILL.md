@@ -69,13 +69,22 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
 
    `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. Missing `sam_icon_crops.json` is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write an empty `sam_icon_crops.json` or continue to `hfe apply`.
 
-4. Write `outputs/<image-stem>_work/expert_response.json`.
+4. Run full-image OCR text candidate detection:
+
+   ```bash
+   hfe detect-text --run-dir outputs/<image-stem>_work
+   ```
+
+   This writes `ocr/text_spans.json` and `ocr/text_overlay.png`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
+
+5. Write `outputs/<image-stem>_work/expert_response.json`.
 
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable when they can be faithfully redrawn.
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.
    - SVG image hrefs must use `assets/<box_id>.png`; `hfe apply` creates those files from element bboxes.
+   - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
 
-5. Apply and review:
+6. Apply and review:
 
    ```bash
    hfe apply \
@@ -85,7 +94,7 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
 
    Review the original image, regenerated `element_overlay.png`, `rendered.png`, `diff.png`, and `quality_summary.txt`. Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before relying on global pixel-diff scores. Re-run `hfe apply` after each expert response update.
 
-6. Optional non-SAM3 crop review:
+7. Optional non-SAM3 crop review:
 
    ```bash
    hfe asset-review --run-dir outputs/<image-stem>_work --prepare
@@ -96,7 +105,7 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
 
    Use Asset Review only as debugging for non-SAM3 crop assets. Do not use it as a required gate for SAM3 icons.
 
-7. Package only after SVG review is acceptable:
+8. Package only after SVG review is acceptable:
 
    ```bash
    hfe package --run-dir outputs/<image-stem>_work --out-dir outputs/<image-stem>

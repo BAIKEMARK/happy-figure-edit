@@ -32,6 +32,44 @@ class SkillExpertRunnerTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def write_ocr_text_spans(self, out_dir: Path, spans: list[dict]) -> None:
+        ocr_dir = out_dir / "ocr"
+        ocr_dir.mkdir(exist_ok=True)
+        (ocr_dir / "text_spans.json").write_text(
+            json.dumps(
+                {
+                    "schema": "happyfigure.edit.ocr_text_spans.v1",
+                    "source": "rapidocr_full_image",
+                    "spans": spans,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    def ocr_span(
+        self,
+        text_id: str,
+        text: str,
+        bbox: list[int],
+        *,
+        role_hint: str = "primary_text_candidate",
+        suppress: bool = False,
+    ) -> dict:
+        x, y, w, h = bbox
+        return {
+            "text_id": text_id,
+            "text": text,
+            "bbox": bbox,
+            "polygon": [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+            "score": 0.93,
+            "estimated_font_size_px": max(1, int(h * 0.8)),
+            "estimated_color": "#111111",
+            "estimated_weight": "regular",
+            "role_hint": role_hint,
+            "suppress_from_label_review": suppress,
+        }
+
     def assert_openable_pptx_without_repair_prone_minimal_package(self, path: Path) -> None:
         presentation = Presentation(str(path))
         self.assertEqual(len(presentation.slides), 1)
@@ -564,6 +602,214 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("sam3/sam_icon_crops.json", result.stderr + result.stdout)
+
+    def test_apply_response_fails_for_unknown_ocr_text_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (120, 80), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_ocr_text_spans(out_dir, [self.ocr_span("TXT_001", "Encoder", [20, 18, 50, 16])])
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "References one OCR text candidate.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "source_candidate_ids": ["TXT_999"],
+                                    "bbox": [20, 18, 50, 16],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                    "text": "Encoder",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/><text x="20" y="32" font-size="13">Encoder</text></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("TXT_999", result.stderr + result.stdout)
+
+    def test_apply_response_reports_ocr_text_mismatch_without_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (120, 80), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_ocr_text_spans(out_dir, [self.ocr_span("TXT_001", "Encoder", [20, 18, 50, 16])])
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "OCR candidate text is intentionally different.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "source_candidate_ids": ["TXT_001"],
+                                    "bbox": [20, 18, 50, 16],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                    "text": "Decoder",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/><text x="20" y="32" font-size="13">Decoder</text></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+            mismatches = quality["ocr_text_review"]["text_mismatches"]
+            self.assertEqual(mismatches[0]["text_id"], "TXT_001")
+            self.assertEqual(mismatches[0]["ocr_text"], "Encoder")
+            self.assertEqual(mismatches[0]["element_text"], "Decoder")
+            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            self.assertIn("ocr_text_review", summary)
+            self.assertIn("text_mismatches", summary)
+
+    def test_apply_response_suppresses_icon_internal_and_tiny_numeric_ocr_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (160, 100), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_ocr_text_spans(
+                out_dir,
+                [
+                    self.ocr_span("TXT_001", "AI", [30, 20, 20, 12], role_hint="inside_icon_or_logo", suppress=True),
+                    self.ocr_span("TXT_002", "12", [4, 4, 9, 8], role_hint="tiny_numeric_candidate", suppress=True),
+                    self.ocr_span("TXT_003", "Title", [70, 20, 40, 14]),
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 160, "height": 100},
+                            "strategy_summary": "Only external title is left for review.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [10, 70, 40, 14],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                    "text": "Other",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100"><rect x="0" y="0" width="160" height="100" fill="white"/><text x="10" y="82" font-size="12">Other</text></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+            unreferenced = quality["ocr_text_review"]["unreferenced_text_candidates"]
+            self.assertEqual([row["text_id"] for row in unreferenced], ["TXT_003"])
+
+    def test_apply_response_reports_icon_boundary_ocr_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (160, 100), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_ocr_text_spans(
+                out_dir,
+                [
+                    self.ocr_span(
+                        "TXT_001",
+                        "Label",
+                        [30, 20, 45, 14],
+                        role_hint="icon_boundary_text_conflict",
+                    )
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 160, "height": 100},
+                            "strategy_summary": "Boundary OCR conflict should be visible in quality summary.",
+                            "elements": [
+                                {
+                                    "box_id": "I001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [28, 18, 50, 20],
+                                    "kind": "icon",
+                                    "asset_strategy": "crop",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100"><rect x="0" y="0" width="160" height="100" fill="white"/><image href="assets/I001.png" x="28" y="18" width="50" height="20"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+
+            quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+            conflicts = quality["ocr_text_review"]["icon_boundary_conflicts"]
+            self.assertEqual(conflicts[0]["text_id"], "TXT_001")
+            self.assertEqual(conflicts[0]["text"], "Label")
+            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            self.assertIn("icon_boundary_text_conflict", summary)
 
     def test_package_run_preserves_report_dependencies_without_duplicate_renamed_copies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

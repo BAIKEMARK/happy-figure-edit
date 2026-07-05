@@ -85,11 +85,12 @@ Codex 会按 `SKILL.md` 调用 `hfe`:
 2. 运行 `hfe prepare` 生成运行目录、基础证据和保守兜底产物。
 3. 必须运行 SAM3，生成 `sam3/sam_icon_crops.json`。
 4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
-5. 由 agent/VLM 结合 SAM3 候选、OCR 风险提示和原图视觉信息拆解元素，写入 `expert_response.json`。
-6. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、生成 `output.svg`、裁剪资产和视觉差异报告。
-7. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
-8. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
-9. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
+5. 运行 `hfe detect-text`，生成 `ocr/text_spans.json` 和 `ocr/text_overlay.png` 作为整图 OCR 文本候选证据层。
+6. 由 agent/VLM 结合 SAM3 候选、OCR 风险提示、整图 OCR 候选和原图视觉信息拆解元素，写入 `expert_response.json`。
+7. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
+8. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+9. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
+10. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
 
 如果必备模型、运行时文件、可执行程序或配置资产缺失，Codex 必须中断并报告具体缺失路径和失败命令，不能手写空 JSON、复用旧结果或继续后续步骤。依赖修好并重新跑成功后，才能继续 `apply` / `package`。
 
@@ -120,6 +121,26 @@ hfe segment-icons --run-dir outputs/example_work --prompts icon
 
 如果这一步因为 SAM3 模型或运行时文件缺失而失败，直接停止并修复依赖。不要手动创建空的 `sam_icon_crops.json`，也不要跳过 SAM3 后继续 `hfe apply`。
 
+运行整图 OCR 文本候选检测:
+
+```bash
+hfe detect-text --run-dir outputs/example_work
+```
+
+可选参数:
+
+```bash
+hfe detect-text --run-dir outputs/example_work --text-score 0.5
+hfe detect-text --run-dir outputs/example_work --no-overlay
+```
+
+这一步会生成:
+
+- `outputs/example_work/ocr/text_spans.json`: `TXT_###` 文本候选、bbox、polygon、置信度、估算字号/颜色和角色提示。
+- `outputs/example_work/ocr/text_overlay.png`: OCR 候选叠加图。
+
+OCR 是证据层，不是自动文字化流程。`inside_icon_or_logo` 默认保留在 icon/logo 截图资产里；短小纯数字会标记为 `tiny_numeric_candidate` 并从普通 label review 里降噪。如果某个数字确实是重要标签，agent 仍可手动引用对应 `TXT_###`。
+
 然后由 agent 根据原图和 `references/` 手写:
 
 ```text
@@ -139,6 +160,8 @@ hfe apply \
 - `outputs/example_work/output.svg`: 可编辑 SVG。
 - `outputs/example_work/element_overlay.png`: 元素框叠加图。
 - `outputs/example_work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
+- `outputs/example_work/ocr/text_spans.json`: RapidOCR 整图文本候选，供 `source_candidate_ids` 引用。
+- `outputs/example_work/ocr/text_overlay.png`: 整图 OCR 候选叠加图。
 - `outputs/example_work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
 - `outputs/example_work/report.html`: 便于浏览的结果报告。
 - `outputs/example_work/rendered.png`: SVG 渲染结果。
@@ -149,6 +172,8 @@ hfe apply \
 - `outputs/example_work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
 `hfe apply` 后由 agent/VLM 优先检查原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox；如果统一 overlay 明确显示 SAM3 bbox 错了，agent/VLM 可以在 `expert_response.json` 里用同名 `SAM_ICON_###` 写入修正 bbox，CLI 会记录 `original_sam3_bbox` 并继续锁定这个修正结果。只有非 SAM3 crop 需要调试时，才运行 `hfe asset-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。
+
+`hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json` 和 `quality_summary.txt`。
 
 生成交付目录:
 
@@ -163,6 +188,7 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 ```bash
 .venv/bin/python scripts/run_expert_mvp.py --image /path/to/input.png --out-dir outputs/example_work
 .venv/bin/python scripts/sam_segment.py --image /path/to/input.png --out-dir outputs/example_work/sam3 --prompts icon
+.venv/bin/hfe detect-text --run-dir outputs/example_work
 .venv/bin/python scripts/run_expert_mvp.py apply-response --run-dir outputs/example_work --response outputs/example_work/expert_response.json
 .venv/bin/python scripts/run_expert_mvp.py package-run --run-dir outputs/example_work --out-dir outputs/example
 ```
@@ -196,6 +222,7 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 .venv/bin/python -m unittest tests/test_skill_expert_runner.py tests/test_sam_segment.py tests/test_cli_layout.py
 hfe --help
 hfe prepare --help
+hfe detect-text --help
 hfe package --help
 hfe doctor --json
 hfe setup --dry-run --json --with-sam3
@@ -204,4 +231,4 @@ hfe setup --dry-run --json --with-sam3
 ## 当前限制
 
 - 外部视觉/分割模型只作为辅助；高质量重建仍由 Codex agent 读图后生成 `expert_response.json`。
-- OCR 和坐标判断需要 agent/VLM 迭代，复杂图可能需要多轮修正。
+- OCR 只提供文本候选证据；复杂错字、多行合并、字体拟合和最终 SVG 文字拆分仍需要 agent/VLM 判断。

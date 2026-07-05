@@ -13,13 +13,14 @@ The response must validate against `happyfigure.edit.expert_response.v1`:
     "elements": [
       {
         "box_id": "T001",
-        "source_candidate_ids": ["T001"],
+        "source_candidate_ids": ["TXT_001"],
         "bbox": [10, 20, 120, 32],
         "kind": "text",
         "asset_strategy": "svg_self_draw",
+        "text": "Transformer",
         "confidence": "high",
         "reason": "Readable title redrawn as editable SVG text.",
-        "evidence": ["Visible title at top left."]
+        "evidence": ["Visible title at top left.", "Referenced OCR candidate TXT_001."]
       }
     ],
     "review": {"status": "none", "notable_adjustments": []}
@@ -37,6 +38,7 @@ Validation constraints:
 - SVG root `width`, `height`, and `viewBox` must match the canvas.
 - SVG must not contain `file://`, `data:`, `base64`, external URLs, `<style>`, `<filter>`, `<mask>`, `<clipPath>`, `<foreignObject>`, `<textPath>`, `<symbol>`, or `<use>`.
 - Raster `<image>` href values must be relative `assets/<box_id>.png` paths.
+- Text elements may cite full-image OCR candidates from `ocr/text_spans.json` using `source_candidate_ids: ["TXT_###"]`. `hfe apply` fails if a cited `TXT_###` does not exist, but OCR/text mismatches are warnings because OCR may be wrong.
 
 ## SVG Generation
 
@@ -51,6 +53,7 @@ Validation constraints:
 - 禁止把已经识别的小 icon 转成可编辑 SVG 来避免 `crop_nobg` 自动扩边吃进标签；非 SAM3 crop 的正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略。
 - SAM3 负责自动识别 icon 候选；VLM/agent 只补漏和处理少量歧义。补漏的 icon 也必须用 `crop` 或 `crop_nobg`，不要把 SAM3 漏检的 icon 改成 `svg_self_draw`。
 - `sam_icon_text_risks.json` 只是 RapidOCR 局部文字边界提示：icon/logo 内部文字默认保留在截图资产里，bbox 外文字只记录不触发复核，只有明显跨入 bbox 的多字符文字才需要 agent/VLM 判断是否拆成 SVG text，轻微贴边和单字符图形误识别不算。
+- `ocr/text_spans.json` 是整图 OCR 文本候选证据层，不会自动生成 SVG text。主要标签、标题、段落等可以用 `TXT_###` 引用；`inside_icon_or_logo` 默认保留在截图资产里；`tiny_numeric_candidate` 默认不要求文字化，除非 agent/VLM 判断它是重要标签。
 - 图标截图必须完整、紧凑，并尽量不含标签；标签应拆成独立可编辑文字。
 - 只允许使用证据包明确允许的本地 assets 路径。
 - 禁止外部 URL、绝对路径、`file://`、base64、`<style>`、filter、mask、clipPath、foreignObject、textPath、symbol、use。

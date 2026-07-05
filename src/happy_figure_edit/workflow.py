@@ -453,6 +453,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         raise ValueError("expert response must contain element_analysis object")
     merge_sam3_icon_crops(out_dir, response, analysis)
     validate_element_analysis(analysis, width, height)
+    validate_ocr_text_references(out_dir, analysis)
     validate_asset_strategy_policy(response, analysis)
     svg = response.get("svg")
     if not isinstance(svg, str) or not svg.strip():
@@ -626,6 +627,60 @@ def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
         if isinstance(box_id, str) and box_id:
             risks[box_id] = row
     return risks
+
+
+def validate_ocr_text_references(out_dir: Path, analysis: dict[str, Any]) -> None:
+    referenced = sorted(ocr_text_candidate_ids_from_analysis(analysis))
+    if not referenced:
+        return
+    path = out_dir / "ocr" / "text_spans.json"
+    if not path.is_file():
+        raise FileNotFoundError(
+            "expert response references OCR text candidates, but ocr/text_spans.json is missing. "
+            "Run `hfe detect-text --run-dir <run-dir>` before apply."
+        )
+    spans = read_ocr_text_spans(out_dir)
+    missing = [text_id for text_id in referenced if text_id not in spans]
+    if missing:
+        raise ValueError(f"Unknown OCR text candidate reference(s): {', '.join(missing)}")
+
+
+def read_ocr_text_spans(out_dir: Path) -> dict[str, dict[str, Any]]:
+    path = out_dir / "ocr" / "text_spans.json"
+    if not path.is_file():
+        return {}
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.ocr_text_spans.v1":
+        raise ValueError(f"Unexpected OCR text spans schema: {payload.get('schema')!r}")
+    rows = payload.get("spans")
+    if not isinstance(rows, list):
+        raise ValueError("ocr/text_spans.json spans must be a list")
+    spans: dict[str, dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"ocr text span {index} must be an object")
+        text_id = row.get("text_id")
+        if not isinstance(text_id, str) or not text_id:
+            raise ValueError(f"ocr text span {index} must contain text_id")
+        spans[text_id] = row
+    return spans
+
+
+def ocr_text_candidate_ids_from_analysis(analysis: dict[str, Any]) -> set[str]:
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        return set()
+    ids: set[str] = set()
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        source_ids = element.get("source_candidate_ids")
+        if not isinstance(source_ids, list):
+            continue
+        for source_id in source_ids:
+            if isinstance(source_id, str) and source_id.startswith("TXT_"):
+                ids.add(source_id)
+    return ids
 
 
 def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Path:
@@ -1310,6 +1365,32 @@ def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
                 "",
             ]
         )
+    ocr_review = quality.get("ocr_text_review")
+    if isinstance(ocr_review, dict) and ocr_review:
+        lines.extend(
+            [
+                "ocr_text_review:",
+                f"  referenced_span_count={ocr_review.get('referenced_span_count', 0)}",
+                f"  unreferenced_text_candidates={len(ocr_review.get('unreferenced_text_candidates') or [])}",
+                f"  text_mismatches={len(ocr_review.get('text_mismatches') or [])}",
+                f"  crop_coverage_warnings={len(ocr_review.get('crop_coverage_warnings') or [])}",
+                f"  icon_boundary_conflicts={len(ocr_review.get('icon_boundary_conflicts') or [])}",
+                f"  suppressed_from_label_review={ocr_review.get('suppressed_from_label_review_count', 0)}",
+            ]
+        )
+        for row in (ocr_review.get("text_mismatches") or [])[:ASSET_AI_REVIEW_LIMIT]:
+            if isinstance(row, dict):
+                lines.append(
+                    f"  text_mismatches: text_id={row.get('text_id')} box_id={row.get('box_id')} "
+                    f"ocr={row.get('ocr_text')!r} element={row.get('element_text')!r}"
+                )
+        for row in (ocr_review.get("icon_boundary_conflicts") or [])[:ASSET_AI_REVIEW_LIMIT]:
+            if isinstance(row, dict):
+                lines.append(
+                    f"  icon_boundary_text_conflict: text_id={row.get('text_id')} text={row.get('text')!r} "
+                    f"bbox={row.get('bbox')}"
+                )
+        lines.append("")
     sections = [
         ("asset_integrity_review", quality.get("asset_integrity_review")),
         ("asset_action_required", quality.get("asset_action_required")),
@@ -1438,10 +1519,12 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
     ) = compute_pixel_diff(out_dir, components)
     top_component_diffs = component_pixel_diff[:10]
     granularity_warnings = component_granularity_warnings(components)
+    ocr_text_review = build_ocr_text_review(out_dir, analysis)
     payload = {
         "schema": "happyfigure.edit.quality_report.v1",
         "component_count": len(components),
         "components": components,
+        "ocr_text_review": ocr_text_review,
         "granularity_warnings": granularity_warnings,
         "pixel_diff": pixel_diff,
         "component_pixel_diff": component_pixel_diff,
@@ -1457,6 +1540,133 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
     write_json(path, payload)
     write_quality_summary(out_dir, payload)
     return path
+
+
+def build_ocr_text_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, Any]:
+    spans = read_ocr_text_spans(out_dir)
+    if not spans:
+        return {}
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        elements = []
+    referenced_ids = ocr_text_candidate_ids_from_analysis(analysis)
+    text_mismatches: list[dict[str, Any]] = []
+    unreferenced: list[dict[str, Any]] = []
+    crop_coverage_warnings: list[dict[str, Any]] = []
+    icon_boundary_conflicts: list[dict[str, Any]] = []
+    for element in elements:
+        if not isinstance(element, dict) or element.get("kind") != "text":
+            continue
+        element_text = element.get("text")
+        if not isinstance(element_text, str) or not element_text.strip():
+            continue
+        source_ids = element.get("source_candidate_ids")
+        if not isinstance(source_ids, list):
+            continue
+        for source_id in source_ids:
+            if not isinstance(source_id, str) or not source_id.startswith("TXT_"):
+                continue
+            span = spans.get(source_id)
+            if not span:
+                continue
+            ocr_text = str(span.get("text") or "")
+            if texts_obviously_different(ocr_text, element_text):
+                text_mismatches.append(
+                    {
+                        "text_id": source_id,
+                        "box_id": element.get("box_id"),
+                        "ocr_text": ocr_text,
+                        "element_text": element_text,
+                        "warning": "OCR candidate text differs from expert text; verify manually.",
+                    }
+                )
+    crop_elements = [
+        element
+        for element in elements
+        if isinstance(element, dict) and element.get("asset_strategy") in {"crop", "crop_nobg"}
+    ]
+    for text_id, span in spans.items():
+        if span.get("role_hint") == "icon_boundary_text_conflict":
+            icon_boundary_conflicts.append(minimal_ocr_span_row(span))
+        if text_id not in referenced_ids and not bool(span.get("suppress_from_label_review")):
+            unreferenced.append(
+                {
+                    **minimal_ocr_span_row(span),
+                    "suggestion": "Unreferenced OCR text candidate; agent may need to cite it or draw it as SVG text.",
+                }
+            )
+        if span.get("role_hint") == "inside_icon_or_logo":
+            continue
+        span_bbox = span.get("bbox")
+        if not valid_bbox_xywh(span_bbox):
+            continue
+        for element in crop_elements:
+            element_bbox = element.get("bbox")
+            if not valid_bbox_xywh(element_bbox):
+                continue
+            coverage = xywh_overlap_ratio(span_bbox, element_bbox)
+            if coverage >= 0.85:
+                crop_coverage_warnings.append(
+                    {
+                        **minimal_ocr_span_row(span),
+                        "box_id": element.get("box_id"),
+                        "asset_strategy": element.get("asset_strategy"),
+                        "coverage_ratio": round(coverage, 4),
+                        "warning": "OCR text is mostly inside a raster crop; split into SVG text unless it belongs inside an icon/logo.",
+                    }
+                )
+                break
+    return {
+        "schema": "happyfigure.edit.ocr_text_review.v1",
+        "source": "ocr/text_spans.json" if spans else None,
+        "span_count": len(spans),
+        "referenced_span_count": len(referenced_ids),
+        "suppressed_from_label_review_count": sum(
+            1 for span in spans.values() if bool(span.get("suppress_from_label_review"))
+        ),
+        "text_mismatches": text_mismatches,
+        "unreferenced_text_candidates": unreferenced,
+        "crop_coverage_warnings": crop_coverage_warnings,
+        "icon_boundary_conflicts": icon_boundary_conflicts,
+    }
+
+
+def texts_obviously_different(a: str, b: str) -> bool:
+    left = normalize_text_for_comparison(a)
+    right = normalize_text_for_comparison(b)
+    if not left or not right:
+        return False
+    return left != right
+
+
+def normalize_text_for_comparison(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text, flags=re.UNICODE).casefold()
+
+
+def minimal_ocr_span_row(span: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "text_id": span.get("text_id"),
+        "text": span.get("text"),
+        "bbox": span.get("bbox"),
+        "score": span.get("score"),
+        "role_hint": span.get("role_hint"),
+    }
+
+
+def xywh_overlap_ratio(inner: list[int], outer: list[int]) -> float:
+    ix1, iy1, iw, ih = inner
+    ox1, oy1, ow, oh = outer
+    inner_area = iw * ih
+    if inner_area <= 0:
+        return 0.0
+    ix2, iy2 = ix1 + iw, iy1 + ih
+    ox2, oy2 = ox1 + ow, oy1 + oh
+    x1 = max(ix1, ox1)
+    y1 = max(iy1, oy1)
+    x2 = min(ix2, ox2)
+    y2 = min(iy2, oy2)
+    overlap = max(0, x2 - x1) * max(0, y2 - y1)
+    return overlap / inner_area
 
 
 def remove_legacy_region_review_tiles(out_dir: Path) -> None:

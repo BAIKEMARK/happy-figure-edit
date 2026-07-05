@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import doctor, runtime_setup, setup_rmbg, workflow
-from .segmentation import sam3
+from .segmentation import ocr_text, sam3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,6 +22,11 @@ def build_parser() -> argparse.ArgumentParser:
     segment.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
     segment.add_argument("--prompts", default="icon", help="Comma-separated SAM3 prompt texts")
     segment.add_argument("--skip-ocr-label-check", action="store_true", help="Skip RapidOCR icon text-risk probing")
+
+    detect_text = subparsers.add_parser("detect-text", help="Run full-image OCR text candidate detection for a run")
+    detect_text.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
+    detect_text.add_argument("--text-score", type=float, default=0.5, help="Minimum OCR confidence score")
+    detect_text.add_argument("--no-overlay", action="store_true", help="Do not write ocr/text_overlay.png")
 
     apply = subparsers.add_parser("apply", help="Apply an expert response JSON to a run")
     apply.add_argument("--run-dir", required=True, help="Existing run directory")
@@ -63,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _call_workflow(["--image", args.image, "--out-dir", args.run_dir])
     if args.command == "segment-icons":
         return _segment_icons(args)
+    if args.command == "detect-text":
+        return _detect_text(args)
     if args.command == "apply":
         return _call_workflow(["apply-response", "--run-dir", args.run_dir, "--response", args.response])
     if args.command == "asset-review":
@@ -148,6 +155,25 @@ def _segment_icons(args: argparse.Namespace) -> int:
         sys.argv = old_argv
 
 
+def _detect_text(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
+    image_path = _segment_image_path(run_dir)
+    text_path, overlay_path, payload = ocr_text.detect_text_spans(
+        image_path,
+        run_dir,
+        text_score=args.text_score,
+        write_overlay=not args.no_overlay,
+    )
+    result = {
+        "status": "ok",
+        "text_spans": str(text_path),
+        "text_overlay": str(overlay_path) if overlay_path is not None else None,
+        "span_count": len(payload.get("spans", [])) if isinstance(payload.get("spans"), list) else 0,
+    }
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def _segment_image_path(run_dir: Path) -> Path:
     evidence = workflow.read_json(run_dir / "evidence.json")
     image = evidence.get("image")
@@ -177,6 +203,8 @@ def _print_status(run_dir: Path) -> int:
             "output_pptx": (run_dir / "output.pptx").is_file(),
             "quality_report": (run_dir / "quality_report.json").is_file(),
             "element_overlay": (run_dir / "element_overlay.png").is_file(),
+            "ocr_text_spans": (run_dir / "ocr" / "text_spans.json").is_file(),
+            "ocr_text_overlay": (run_dir / "ocr" / "text_overlay.png").is_file(),
         },
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))

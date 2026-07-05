@@ -22,6 +22,16 @@ Run `hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon` befor
 - VLM/agent review should only supplement missed icons or resolve a small number of SAM3/OCR ambiguities.
 - If a SAM3 bbox is clearly wrong in the unified overlay, override it by reusing the same `SAM_ICON_###` `box_id`; `hfe apply` records `original_sam3_bbox` and keeps the corrected bbox locked.
 
+Run `hfe detect-text --run-dir outputs/<image-stem>_work` after SAM3 and before writing `expert_response.json`.
+
+- `ocr/text_spans.json` is a full-image RapidOCR candidate layer using `TXT_###` ids.
+- `ocr/text_overlay.png` is only for visual review of OCR candidates.
+- OCR is evidence, not an instruction to convert every detected string into SVG text.
+- Cite OCR evidence with `source_candidate_ids: ["TXT_###"]` on text elements when useful.
+- `inside_icon_or_logo` means the OCR text falls inside a SAM3 icon/logo bbox and remains part of the cropped asset by default.
+- `icon_boundary_text_conflict` means OCR text crosses an icon bbox boundary and should be checked in `element_overlay.png` / `quality_summary.txt`.
+- `tiny_numeric_candidate` is a lightweight suppress rule for short, small numeric OCR spans. It avoids noisy axis/tick prompts without adding chart structure detection. If the number is semantically important, cite the `TXT_###` manually.
+
 ## Review Loop
 
 After every `hfe apply`, review:
@@ -34,6 +44,13 @@ After every `hfe apply`, review:
 - `crop_repair_report.json`
 
 Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before global pixel-diff scores. Large text/group/panel bboxes can hide missing icons, card backgrounds, and connectors.
+
+Also inspect `ocr_text_review` in `quality_report.json` / `quality_summary.txt`:
+
+- missing `TXT_###` references are hard failures during `hfe apply`.
+- OCR text mismatches are warnings only; OCR may be wrong.
+- suppressed OCR spans are not included in normal unreferenced-text prompts.
+- OCR text mostly covered by `crop` / `crop_nobg` should usually be split into SVG text unless it is `inside_icon_or_logo`.
 
 Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes or links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
 
