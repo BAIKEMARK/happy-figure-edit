@@ -14,6 +14,7 @@ Use this reference after `hfe prepare` and before writing `expert_response.json`
 Run `hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon` before `hfe apply`.
 
 - `sam3/sam_icon_crops.json` is required and is merged into `element_analysis.elements` as locked `crop_nobg` image assets.
+- If `hfe segment-icons` fails because a required SAM3 model/runtime file is missing, stop the workflow and report the missing path(s). Do not synthesize an empty `sam3/sam_icon_crops.json`, do not reuse stale SAM3 output, and do not proceed to `hfe apply` until the dependency is installed or linked and `hfe segment-icons` succeeds.
 - `sam3/sam_icon_text_risks.json` is a RapidOCR local text-boundary hint around SAM3 icon boxes.
 - text fully inside an icon/logo remains part of the cropped asset by default.
 - Text outside an icon bbox is recorded as nearby context but does not trigger review by itself.

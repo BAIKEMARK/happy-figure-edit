@@ -22,6 +22,17 @@ brew install resvg
 
 Use `.venv/bin/python -m happy_figure_edit.cli ...` if the editable `hfe` console script is not on PATH. `resvg` only powers `rendered.png`, `diff.png`, and pixel-diff metrics; SVG/PPTX generation still works without it. Use `hfe setup-rmbg` and `HFE_ENABLE_RMBG=1` only when higher-quality RMBG icon background removal is needed.
 
+## Hard Failure Policy
+
+If any required command fails because a required model, runtime file, executable, or configured asset is missing, stop the workflow and report the missing dependency exactly. Do not create placeholder files, empty fallback outputs, or hand-written substitutes to satisfy a later step. Continue only after the dependency is installed, linked, or the user explicitly provides a valid path and asks you to rerun.
+
+When reporting, include:
+
+- the command that failed,
+- the missing file path(s) or executable name from the error,
+- the step that is blocked,
+- the next concrete fix, such as linking the existing model directory or installing the required runtime.
+
 ## Main Workflow
 
 Keep normal outputs under the skill directory:
@@ -49,7 +60,7 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
    hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon
    ```
 
-   `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. Missing `sam_icon_crops.json` is a hard workflow error.
+   `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. Missing `sam_icon_crops.json` is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write an empty `sam_icon_crops.json` or continue to `hfe apply`.
 
 4. Write `outputs/<image-stem>_work/expert_response.json`.
 

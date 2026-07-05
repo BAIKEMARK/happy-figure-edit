@@ -52,6 +52,8 @@ Codex 会按 `SKILL.md` 调用 `hfe`:
 8. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
 9. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
 
+如果必备模型、运行时文件、可执行程序或配置资产缺失，Codex 必须中断并报告具体缺失路径和失败命令，不能手写空 JSON、复用旧结果或继续后续步骤。依赖修好并重新跑成功后，才能继续 `apply` / `package`。
+
 ## 手动 CLI 流程
 
 下面所有命令都建议在包含 `SKILL.md` 的仓库根目录执行。不要 `cd` 到 `outputs/*_work` 后再用相对路径试命令。
@@ -76,6 +78,8 @@ hfe segment-icons --run-dir outputs/example_work --prompts icon
 ```
 
 `sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json` 来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的多字符文字标成疑点；轻微贴边和单字符图形误识别不算复核；它不修改 SAM3 bbox。后续 `hfe apply` 会强制读取 `outputs/example_work/sam3/sam_icon_crops.json`，把这些 icon 候选并入最终 `element_analysis.elements` 并标记为锁定的 SAM3 crop。
+
+如果这一步因为 SAM3 模型或运行时文件缺失而失败，直接停止并修复依赖。不要手动创建空的 `sam_icon_crops.json`，也不要跳过 SAM3 后继续 `hfe apply`。
 
 然后由 agent 根据原图和 `references/` 手写:
 
