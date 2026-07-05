@@ -21,11 +21,7 @@
 python3 tools/bootstrap_uv.py --with-sam3
 ```
 
-默认会创建 `.venv/`。如果你希望虚拟环境目录叫 `.env/`:
-
-```bash
-python3 tools/bootstrap_uv.py --venv-dir .env --with-sam3
-```
+默认会创建 `.venv/`。
 
 安装后检查环境:
 

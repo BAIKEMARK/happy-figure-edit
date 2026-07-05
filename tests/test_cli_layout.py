@@ -108,7 +108,6 @@ class CliLayoutTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("uv", result.stdout)
-        self.assertIn("--venv-dir", result.stdout)
         self.assertIn("--with-sam3", result.stdout)
 
 

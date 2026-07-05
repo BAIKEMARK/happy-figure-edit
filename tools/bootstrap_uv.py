@@ -12,7 +12,6 @@ from typing import Sequence
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Bootstrap Happy Figure Edit with uv")
-    parser.add_argument("--venv-dir", default=".venv", help="Virtual environment directory, e.g. .venv or .env")
     parser.add_argument("--python", help="Python version or executable passed to `uv venv --python`")
     parser.add_argument("--uv-bin", default="uv", help="uv executable name or path")
     parser.add_argument("--with-sam3", action="store_true", help="Clone/download SAM3 runtime files during setup")
@@ -31,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    venv_dir = Path(args.venv_dir)
+    venv_dir = Path(".venv")
     python_path = venv_python(root / venv_dir)
     hfe_path = venv_script(root / venv_dir, "hfe")
 
