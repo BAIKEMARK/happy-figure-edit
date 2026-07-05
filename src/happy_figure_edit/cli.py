@@ -47,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
     setup_parser = subparsers.add_parser("setup", help="Prepare local runtime config and optional models")
     setup_parser.add_argument("--dry-run", action="store_true", help="Report actions without writing files")
     setup_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    setup_parser.add_argument("--with-sam3", action="store_true", help="Clone/download SAM3 runtime files into .local")
+    setup_parser.add_argument("--sam3-runtime-root", help="Use or write config for an existing SAM3 runtime root")
+    setup_parser.add_argument("--sam3-clone-url", help="SAM3 git clone URL used with --with-sam3")
     setup_parser.add_argument("--with-rmbg", action="store_true", help="Download optional RMBG-2.0 ONNX model")
     setup_parser.add_argument("--strict", action="store_true", help="Return non-zero when doctor reports optional failures")
 
@@ -110,6 +113,12 @@ def _setup_argv(args: argparse.Namespace) -> list[str]:
         argv.append("--json")
     if args.with_rmbg:
         argv.append("--with-rmbg")
+    if args.with_sam3:
+        argv.append("--with-sam3")
+    if args.sam3_runtime_root:
+        argv.extend(["--sam3-runtime-root", args.sam3_runtime_root])
+    if args.sam3_clone_url:
+        argv.extend(["--sam3-clone-url", args.sam3_clone_url])
     if args.strict:
         argv.append("--strict")
     return argv

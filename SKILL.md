@@ -14,7 +14,7 @@ The `hfe` CLI prepares evidence, validates `expert_response.json`, materializes 
 Run commands from the directory containing this `SKILL.md`.
 
 ```bash
-python3 tools/bootstrap_uv.py
+python3 tools/bootstrap_uv.py --with-sam3
 .venv/bin/hfe doctor
 ```
 
@@ -23,7 +23,7 @@ If `uv` is unavailable, use:
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
-.venv/bin/hfe setup
+.venv/bin/hfe setup --with-sam3
 .venv/bin/hfe doctor
 ```
 

@@ -18,13 +18,13 @@
 推荐用 `uv` 一键创建虚拟环境、安装本项目，并生成本地运行时配置:
 
 ```bash
-python3 tools/bootstrap_uv.py
+python3 tools/bootstrap_uv.py --with-sam3
 ```
 
 默认会创建 `.venv/`。如果你希望虚拟环境目录叫 `.env/`:
 
 ```bash
-python3 tools/bootstrap_uv.py --venv-dir .env
+python3 tools/bootstrap_uv.py --venv-dir .env --with-sam3
 ```
 
 安装后检查环境:
@@ -38,7 +38,7 @@ python3 tools/bootstrap_uv.py --venv-dir .env
 ```bash
 uv venv .venv
 uv pip install --python .venv/bin/python -e .
-.venv/bin/hfe setup
+.venv/bin/hfe setup --with-sam3
 .venv/bin/hfe doctor
 ```
 
@@ -47,7 +47,7 @@ uv pip install --python .venv/bin/python -e .
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
-.venv/bin/hfe setup
+.venv/bin/hfe setup --with-sam3
 .venv/bin/hfe doctor
 ```
 
@@ -59,7 +59,13 @@ python3 -m venv .venv
 brew install resvg
 ```
 
-SAM3 权重和 runtime 不随 git 仓库提交。默认路径是 `.local/drawai_runtime`，也可以用 `DRAWAI_SAM3_RUNTIME_ROOT=/path/to/runtime` 指向已有 runtime。`hfe doctor` 会报告缺失的 `source/sam3/sam3`、`models/sam3/sam3.pt` 或 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。
+SAM3 权重和 runtime 不随 git 仓库提交。`hfe setup --with-sam3` 会尝试 clone `facebookresearch/sam3`，复制 BPE，并从 ModelScope 下载 `facebook/sam3` 后寻找 `.pt` checkpoint。默认路径是 `.local/drawai_runtime`。如果你已经有本地 runtime，可以直接链接:
+
+```bash
+.venv/bin/hfe setup --sam3-runtime-root /path/to/drawai_runtime
+```
+
+也可以用 `DRAWAI_SAM3_RUNTIME_ROOT=/path/to/runtime` 覆盖运行时路径。`hfe doctor` 会报告缺失的 `source/sam3/sam3`、`models/sam3/sam3.pt` 或 `models/sam3/bpe_simple_vocab_16e6.txt.gz`。
 
 `crop_nobg` 默认使用快速的本地边缘连通前景 mask。需要更高质量的 icon 去背景时，可以运行:
 
@@ -196,7 +202,7 @@ hfe --help
 hfe prepare --help
 hfe package --help
 hfe doctor --json
-hfe setup --dry-run --json
+hfe setup --dry-run --json --with-sam3
 ```
 
 ## 当前限制

@@ -15,6 +15,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--venv-dir", default=".venv", help="Virtual environment directory, e.g. .venv or .env")
     parser.add_argument("--python", help="Python version or executable passed to `uv venv --python`")
     parser.add_argument("--uv-bin", default="uv", help="uv executable name or path")
+    parser.add_argument("--with-sam3", action="store_true", help="Clone/download SAM3 runtime files during setup")
+    parser.add_argument("--sam3-runtime-root", help="Use an existing SAM3 runtime root instead of .local/drawai_runtime")
     parser.add_argument("--with-rmbg", action="store_true", help="Download optional RMBG model during setup")
     parser.add_argument("--strict", action="store_true", help="Run `hfe doctor --strict` after setup")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without running them")
@@ -38,6 +40,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         commands[0].extend(["--python", args.python])
     commands.append([uv, "pip", "install", "--python", str(python_path), "-e", "."])
     setup_cmd = [str(hfe_path), "setup"]
+    if args.with_sam3:
+        setup_cmd.append("--with-sam3")
+    if args.sam3_runtime_root:
+        setup_cmd.extend(["--sam3-runtime-root", args.sam3_runtime_root])
     if args.with_rmbg:
         setup_cmd.append("--with-rmbg")
     commands.append(setup_cmd)

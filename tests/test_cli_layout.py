@@ -88,12 +88,14 @@ class CliLayoutTest(unittest.TestCase):
             self.assertIn(required, check_names)
 
     def test_setup_dry_run_reports_actions_without_installing_models(self) -> None:
-        result = self.run_module_cli("setup", "--dry-run", "--json")
+        result = self.run_module_cli("setup", "--dry-run", "--json", "--with-sam3")
 
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         payload = json.loads(result.stdout)
         self.assertEqual(payload["schema"], "happyfigure.edit.setup.v1")
         self.assertTrue(any(action["name"] == "sam3_config" for action in payload["actions"]))
+        self.assertTrue(any(action["name"] == "sam3_source" for action in payload["actions"]))
+        self.assertTrue(any(action["name"] == "sam3_checkpoint" for action in payload["actions"]))
 
     def test_uv_bootstrap_help_is_available_for_fresh_clone_install(self) -> None:
         result = subprocess.run(
@@ -107,6 +109,7 @@ class CliLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("uv", result.stdout)
         self.assertIn("--venv-dir", result.stdout)
+        self.assertIn("--with-sam3", result.stdout)
 
 
 if __name__ == "__main__":
