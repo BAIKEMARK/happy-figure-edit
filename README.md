@@ -226,6 +226,7 @@ hfe detect-text --help
 hfe package --help
 hfe doctor --json
 hfe setup --dry-run --json --with-sam3
+.venv/bin/python quick_validate.py .
 ```
 
 ## 当前限制
