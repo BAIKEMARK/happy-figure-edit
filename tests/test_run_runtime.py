@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+
+
+class RunRuntimeCliTest(unittest.TestCase):
+    def run_module_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
+        return subprocess.run(
+            [sys.executable, "-m", "happy_figure_edit.cli", *args],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def test_hfe_run_help_exposes_workflow_options(self) -> None:
+        result = self.run_module_cli("run", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        for flag in ["--image", "--run-dir", "--out-dir", "--agent-mode", "--agent-config", "--resume", "--until"]:
+            self.assertIn(flag, result.stdout)
+
+
+class RunRuntimeBehaviorTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._old_path = list(sys.path)
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+
+    def tearDown(self) -> None:
+        sys.path[:] = self._old_path
+
+    def test_host_mode_writes_request_and_awaits_response(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            out_dir = root / "delivery"
+
+            hooks = HostFixtureHooks()
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=out_dir,
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=False,
+                    until=None,
+                ),
+                hooks=hooks,
+            )
+
+            self.assertEqual(result["status"], "awaiting_model_response")
+            request_path = run_dir / "agent_requests" / "reconstruct_draft.json"
+            self.assertTrue(request_path.is_file())
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+            self.assertEqual(request["stage"], "reconstruct_draft")
+            self.assertEqual(request["response_schema"], "happyfigure.edit.expert_response.v1")
+            self.assertTrue((run_dir / "candidate_summary.json").is_file())
+            self.assertFalse((run_dir / "expert_response.json").exists())
+            manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["status"], "awaiting_model_response")
+            self.assertIn("reconstruct_draft", [stage["name"] for stage in manifest["stages"]])
+
+    def test_host_resume_runs_apply_package_and_records_artifacts(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            out_dir = root / "delivery"
+
+            hooks = HostFixtureHooks()
+            first = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=out_dir,
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=False,
+                    until=None,
+                ),
+                hooks=hooks,
+            )
+            self.assertEqual(first["status"], "awaiting_model_response")
+            response_dir = run_dir / "agent_responses"
+            response_dir.mkdir(parents=True)
+            write_json(response_dir / "reconstruct_draft.json", minimal_expert_response(80, 60))
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=None,
+                    run_dir=run_dir,
+                    out_dir=out_dir,
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=True,
+                    until=None,
+                ),
+                hooks=hooks,
+            )
+
+            self.assertEqual(result["status"], "complete")
+            self.assertTrue((run_dir / "expert_response.json").is_file())
+            self.assertTrue((run_dir / "output.svg").is_file())
+            self.assertTrue((out_dir / "output.pptx").is_file())
+            self.assertEqual(hooks.calls, ["prepare", "segment-icons", "detect-text", "apply", "package"])
+            self.assertFalse((run_dir / "api_calls.jsonl").exists())
+            index = json.loads((run_dir / "artifacts_index.json").read_text(encoding="utf-8"))
+            refs = {artifact["path"] for artifact in index["artifacts"]}
+            self.assertIn("candidate_summary.json", refs)
+            self.assertIn("expert_response.json", refs)
+            self.assertIn("output.svg", refs)
+
+    def test_until_summarize_candidates_stops_before_model_call(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=None,
+                    agent_mode="api",
+                    agent_config=None,
+                    resume=False,
+                    until="summarize-candidates",
+                ),
+                hooks=HostFixtureHooks(),
+            )
+
+            self.assertEqual(result["status"], "stopped")
+            self.assertEqual(result["until"], "summarize-candidates")
+            self.assertTrue((run_dir / "candidate_summary.json").is_file())
+            self.assertFalse((run_dir / "agent_requests").exists())
+
+    def test_host_visual_revision_awaits_response_before_package(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            out_dir = root / "delivery"
+            hooks = RevisionNeededHooks()
+            hooks.prepare(image, run_dir)
+            hooks.segment_icons(run_dir)
+            hooks.detect_text(run_dir)
+            write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
+            hooks.calls.clear()
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=None,
+                    run_dir=run_dir,
+                    out_dir=out_dir,
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=True,
+                    until=None,
+                ),
+                hooks=hooks,
+            )
+
+            self.assertEqual(result["status"], "awaiting_model_response")
+            self.assertEqual(result["stage"], "visual_revision")
+            self.assertTrue((run_dir / "agent_requests" / "visual_revision.json").is_file())
+            self.assertFalse((out_dir / "output.pptx").exists())
+            self.assertEqual(hooks.calls, ["apply"])
+
+    def test_visual_revision_limit_blocks_package_when_quality_still_fails(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            out_dir = root / "delivery"
+            hooks = RevisionNeededHooks()
+            hooks.prepare(image, run_dir)
+            hooks.segment_icons(run_dir)
+            hooks.detect_text(run_dir)
+            write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
+            response_dir = run_dir / "agent_responses"
+            response_dir.mkdir(parents=True)
+            write_json(response_dir / "visual_revision.json", minimal_expert_response(80, 60))
+            config = root / "agent.yaml"
+            config.write_text(
+                "\n".join(
+                    [
+                        "provider: openai",
+                        "stages:",
+                        "  visual_revision:",
+                        "    prompt: prompts/visual_revision.md",
+                        "    response_schema: happyfigure.edit.expert_response.v1",
+                        "    max_rounds: 2",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            hooks.calls.clear()
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=None,
+                    run_dir=run_dir,
+                    out_dir=out_dir,
+                    agent_mode="host",
+                    agent_config=config,
+                    resume=True,
+                    until=None,
+                ),
+                hooks=hooks,
+            )
+
+            self.assertEqual(result["status"], "revision_limit_reached")
+            self.assertEqual(result["revision_count"], 2)
+            self.assertFalse((out_dir / "output.pptx").exists())
+            self.assertEqual(hooks.calls, ["apply", "apply", "apply"])
+
+    def test_prompt_templates_and_openai_config_are_workflow_first(self) -> None:
+        reconstruct = (ROOT / "prompts" / "reconstruct_draft.md").read_text(encoding="utf-8")
+        revision = (ROOT / "prompts" / "visual_revision.md").read_text(encoding="utf-8")
+        config = (ROOT / "agents" / "openai.yaml").read_text(encoding="utf-8")
+
+        for needle in [
+            "JSON only",
+            "happyfigure.edit.expert_response.v1",
+            "svg_self_draw",
+            "crop_nobg",
+            "SAM",
+            "OCR",
+            "foreignObject",
+        ]:
+            self.assertIn(needle, reconstruct)
+        self.assertIn("complete replacement", revision)
+        self.assertIn("max_rounds: 2", config)
+        self.assertIn("HFE_RECONSTRUCT_MODEL", config)
+        self.assertIn("HFE_REVISION_MODEL", config)
+
+    def test_openai_config_missing_model_env_fails_before_network(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "model"):
+                run_runtime.call_openai({"model": "${HFE_RECONSTRUCT_MODEL}"}, request)
+
+
+class HostFixtureHooks:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def prepare(self, image: Path, run_dir: Path) -> None:
+        self.calls.append("prepare")
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "assets").mkdir(exist_ok=True)
+        copied = run_dir / "assets" / image.name
+        copied.write_bytes(image.read_bytes())
+        with Image.open(image) as im:
+            width, height = im.size
+        write_json(
+            run_dir / "evidence.json",
+            {
+                "schema": "happyfigure.edit.evidence.v1",
+                "image": {"source": str(image), "width": width, "height": height},
+                "artifacts": {"input_asset": f"assets/{image.name}"},
+            },
+        )
+
+    def segment_icons(self, run_dir: Path) -> None:
+        self.calls.append("segment-icons")
+        sam_dir = run_dir / "sam3"
+        sam_dir.mkdir(exist_ok=True)
+        write_json(
+            sam_dir / "sam_icon_crops.json",
+            {"schema": "happyfigure.edit.sam3_icon_crops.v1", "elements": []},
+        )
+
+    def detect_text(self, run_dir: Path) -> None:
+        self.calls.append("detect-text")
+        ocr_dir = run_dir / "ocr"
+        ocr_dir.mkdir(exist_ok=True)
+        write_json(
+            ocr_dir / "text_spans.json",
+            {"schema": "happyfigure.edit.ocr_text_spans.v1", "spans": []},
+        )
+
+    def apply(self, run_dir: Path, response: Path) -> None:
+        self.calls.append("apply")
+        payload = json.loads(response.read_text(encoding="utf-8"))
+        (run_dir / "output.svg").write_text(payload["svg"] + "\n", encoding="utf-8")
+        write_json(run_dir / "quality_report.json", {"schema": "host_fixture", "needs_revision": False})
+        (run_dir / "quality_summary.txt").write_text("host fixture quality ok\n", encoding="utf-8")
+
+    def package(self, run_dir: Path, out_dir: Path) -> None:
+        self.calls.append("package")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "output.pptx").write_bytes(b"host fixture pptx")
+
+
+class RevisionNeededHooks(HostFixtureHooks):
+    def apply(self, run_dir: Path, response: Path) -> None:
+        self.calls.append("apply")
+        payload = json.loads(response.read_text(encoding="utf-8"))
+        (run_dir / "output.svg").write_text(payload["svg"] + "\n", encoding="utf-8")
+        write_json(run_dir / "quality_report.json", {"schema": "host_fixture", "needs_revision": True})
+        (run_dir / "quality_summary.txt").write_text("revision required\n", encoding="utf-8")
+
+
+def minimal_expert_response(width: int, height: int) -> dict:
+    return {
+        "schema": "happyfigure.edit.expert_response.v1",
+        "element_analysis": {
+            "schema": "happyfigure.edit.element_analysis.v1",
+            "source": "host_response_fixture",
+            "canvas": {"width": width, "height": height},
+            "strategy_summary": "Minimal host response fixture.",
+            "elements": [
+                {
+                    "box_id": "BG001",
+                    "source_candidate_ids": [],
+                    "bbox": [0, 0, width, height],
+                    "kind": "panel",
+                    "asset_strategy": "svg_self_draw",
+                    "confidence": "high",
+                    "reason": "White background panel.",
+                    "evidence": ["Synthetic host response fixture."],
+                }
+            ],
+            "review": {"status": "none", "notable_adjustments": []},
+        },
+        "svg": f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><rect x="0" y="0" width="{width}" height="{height}" fill="white"/></svg>',
+        "notes": ["host fixture"],
+    }
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

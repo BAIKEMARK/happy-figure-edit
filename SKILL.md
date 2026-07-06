@@ -7,7 +7,7 @@ description: Convert existing bitmap figures into editable SVG and PPTX. Use whe
 
 Convert one input image into a faithful editable `output.svg`, then export `output.pptx` only after the SVG passes review.
 
-The `hfe` CLI prepares evidence, validates `expert_response.json`, materializes cropped assets, renders visual diffs, and packages SVG/PPTX delivery files. You are still responsible for visual decomposition and review.
+The `hfe` CLI prepares evidence, summarizes SAM/OCR candidates, validates `expert_response.json`, materializes cropped assets, renders visual diffs, records workflow artifacts, and packages SVG/PPTX delivery files. In Skill usage, Codex acts as the host model for the fixed model stages; outside Skill usage, `hfe run --agent-mode api` can call configured model APIs.
 
 ## Setup
 
@@ -49,6 +49,28 @@ Keep normal outputs under the skill directory:
 
 Do not `cd` into the work directory while running CLI commands. If a temporary helper script is useful for writing `expert_response.json`, put it under the work directory, run it from the skill root, and do not package it as a deliverable.
 
+Preferred host workflow:
+
+```bash
+hfe run \
+  --image <absolute-image-path> \
+  --run-dir outputs/<image-stem>_work \
+  --out-dir outputs/<image-stem> \
+  --agent-mode host
+```
+
+If `hfe run` reports `awaiting_model_response`, read `agent_requests/reconstruct_draft.json` or `agent_requests/visual_revision.json`, use the referenced prompt and artifacts to write the expected JSON response, then resume:
+
+```bash
+hfe run \
+  --resume \
+  --run-dir outputs/<image-stem>_work \
+  --out-dir outputs/<image-stem> \
+  --agent-mode host
+```
+
+The manual sequence below remains the debugging path and is also the contract that `hfe run` orchestrates.
+
 1. Prepare the run:
 
    ```bash
@@ -77,14 +99,23 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
 
    This writes `ocr/text_spans.json` and `ocr/text_overlay.png`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
 
-5. Write `outputs/<image-stem>_work/expert_response.json`.
+5. Summarize deterministic candidates:
+
+   ```bash
+   hfe summarize-candidates --run-dir outputs/<image-stem>_work
+   ```
+
+   This writes `candidate_summary.json` for the fixed model stages.
+
+6. Write `outputs/<image-stem>_work/expert_response.json`.
 
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable when they can be faithfully redrawn.
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.
    - SVG image hrefs must use `assets/<box_id>.png`; `hfe apply` creates those files from element bboxes.
    - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
+   - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 
-6. Apply and review:
+7. Apply and review:
 
    ```bash
    hfe apply \
@@ -93,8 +124,9 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
    ```
 
    Review the original image, regenerated `element_overlay.png`, `rendered.png`, `diff.png`, and `quality_summary.txt`. Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before relying on global pixel-diff scores. Re-run `hfe apply` after each expert response update.
+   If model revision is needed, follow `prompts/visual_revision.md` and write a complete replacement `expert_response.json`, not a patch.
 
-7. Optional non-SAM3 crop review:
+8. Optional non-SAM3 crop review:
 
    ```bash
    hfe asset-review --run-dir outputs/<image-stem>_work --prepare
@@ -105,7 +137,7 @@ Do not `cd` into the work directory while running CLI commands. If a temporary h
 
    Use Asset Review only as debugging for non-SAM3 crop assets. Do not use it as a required gate for SAM3 icons.
 
-8. Package only after SVG review is acceptable:
+9. Package only after SVG review is acceptable:
 
    ```bash
    hfe package --run-dir outputs/<image-stem>_work --out-dir outputs/<image-stem>

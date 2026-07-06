@@ -2,7 +2,7 @@
 
 把位图里的流程图、科研图、截图式图表重建成可编辑的 `SVG` 和 `PPTX`。
 
-这个仓库同时是一个 Codex Skill 和一个可安装的 Python CLI 项目。Skill 负责指导 agent 如何读图、拆元素和复核结果；`hfe` CLI 负责准备证据、SAM3/OCR 辅助、JSON/SVG 校验、资产裁切、质量报告和最终打包。
+这个仓库同时是一个 Codex Skill 和一个可安装的 Python CLI 项目。当前架构是 workflow-first：`hfe` CLI 负责准备证据、SAM3/OCR 辅助、候选汇总、JSON/SVG 校验、资产裁切、质量报告、运行记录和最终打包；模型只在固定阶段生成或修正受 schema 约束的 `expert_response.json`。Skill 只是 host 入口，不是唯一执行方式。
 
 ## 适合做什么
 
@@ -11,7 +11,7 @@
 - 对复杂小图标、logo、头像等默认使用截图资产，避免错误地简化成线条图。
 - 对照片、截图、热图、纹理、3D 渲染、统计图等密集位图使用 `crop`，保留原始视觉细节。
 
-它不适合直接当作通用 OCR、自动排版软件或纯命令行“一键完美重绘”工具。高质量结果仍依赖 Codex agent 对原图的视觉判断和迭代修正。
+它不适合直接当作通用 OCR、自动排版软件或纯命令行“一键完美重绘”工具。高质量结果仍依赖 VLM/LLM 对原图的视觉判断和迭代修正；不用 Skill 时，可通过 `hfe run --agent-mode api` 调用配置好的模型 API。
 
 ## 安装
 
@@ -79,7 +79,19 @@ SAM3 权重和 runtime 不随 git 仓库提交。`hfe setup --with-sam3` 会尝�
 使用 happy-figure-edit skill，把 /path/to/input.png 重建成可编辑 SVG 和 PPTX。
 ```
 
-Codex 会按 `SKILL.md` 调用 `hfe`:
+推荐让 Codex 走 host workflow:
+
+```bash
+hfe run \
+  --image /path/to/input.png \
+  --run-dir outputs/example_work \
+  --out-dir outputs/example \
+  --agent-mode host
+```
+
+`host` 模式会写入 `agent_requests/reconstruct_draft.json` 并等待 Codex/Claude Code 这类宿主模型按 `prompts/reconstruct_draft.md` 写回 `expert_response.json` 或 `agent_responses/reconstruct_draft.json`。之后用 `hfe run --resume ... --agent-mode host` 继续 `apply`、必要修正和 `package`。
+
+Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 
 1. 读取原图和画布尺寸。
 2. 运行 `hfe prepare` 生成运行目录、基础证据和保守兜底产物。
@@ -97,6 +109,28 @@ Codex 会按 `SKILL.md` 调用 `hfe`:
 ## 手动 CLI 流程
 
 下面所有命令都建议在包含 `SKILL.md` 的仓库根目录执行。不要 `cd` 到 `outputs/*_work` 后再用相对路径试命令。
+
+如果已经配置模型 API，可以用 workflow-first 聚合命令:
+
+```bash
+HFE_RECONSTRUCT_MODEL=gpt-5 \
+HFE_REVISION_MODEL=gpt-5 \
+OPENAI_API_KEY=... \
+hfe run \
+  --image /path/to/input.png \
+  --run-dir outputs/example_work \
+  --out-dir outputs/example \
+  --agent-mode api \
+  --agent-config agents/openai.yaml
+```
+
+调试时可以停在确定性阶段:
+
+```bash
+hfe run --image /path/to/input.png --run-dir outputs/example_work --agent-mode api --until summarize-candidates
+```
+
+这会生成 `run_manifest.json`、`artifacts_index.json`、`candidate_summary.json`，模型调用会额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
 
 准备运行目录:
 
@@ -140,6 +174,14 @@ hfe detect-text --run-dir outputs/example_work --no-overlay
 - `outputs/example_work/ocr/text_overlay.png`: OCR 候选叠加图。
 
 OCR 是证据层，不是自动文字化流程。`inside_icon_or_logo` 默认保留在 icon/logo 截图资产里；短小纯数字会标记为 `tiny_numeric_candidate` 并从普通 label review 里降噪。如果某个数字确实是重要标签，agent 仍可手动引用对应 `TXT_###`。
+
+汇总 SAM/OCR 候选:
+
+```bash
+hfe summarize-candidates --run-dir outputs/example_work
+```
+
+这一步会生成 `candidate_summary.json`，供 `reconstruct_draft` 模型阶段读取。
 
 然后由 agent 根据原图和 `references/` 手写:
 
@@ -199,6 +241,8 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 .
 ├── SKILL.md                         # Codex Skill 入口，保持简短
 ├── pyproject.toml                   # Python package 与 hfe console script
+├── agents/openai.yaml               # API 模式模型配置
+├── prompts/                         # reconstruct_draft / visual_revision 模型提示词
 ├── tools/bootstrap_uv.py             # fresh clone 后用 uv 一键创建环境并安装
 ├── references/                      # Agent 读图、元素策略、expert_response 契约
 ├── src/happy_figure_edit/           # 正式运行时代码
@@ -206,6 +250,7 @@ hfe package --run-dir outputs/example_work --out-dir outputs/example
 │   ├── doctor.py                    # 安装/运行时依赖检查
 │   ├── runtime_setup.py             # 本地 runtime 配置和可选模型准备
 │   ├── workflow.py                  # prepare/apply/package 主流程
+│   ├── run_runtime.py               # hfe run workflow-first 编排
 │   ├── assets.py                    # crop/crop_nobg 资产生成
 │   ├── segmentation/                # SAM3 与 OCR 辅助
 │   ├── exporters/svg_pptx.py        # 唯一允许调用 vendored converter 的 adapter

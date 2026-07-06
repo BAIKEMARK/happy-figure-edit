@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from . import doctor, runtime_setup, setup_rmbg, workflow
+from . import doctor, run_runtime, runtime_setup, setup_rmbg, workflow
 from .segmentation import ocr_text, sam3
 
 
@@ -27,6 +27,22 @@ def build_parser() -> argparse.ArgumentParser:
     detect_text.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
     detect_text.add_argument("--text-score", type=float, default=0.5, help="Minimum OCR confidence score")
     detect_text.add_argument("--no-overlay", action="store_true", help="Do not write ocr/text_overlay.png")
+
+    summarize = subparsers.add_parser("summarize-candidates", help="Summarize SAM/OCR candidates for model stages")
+    summarize.add_argument("--run-dir", required=True, help="Existing run directory")
+
+    run = subparsers.add_parser("run", help="Run the workflow-first reconstruction pipeline")
+    run.add_argument("--image", help="Input image path; required unless --resume has existing evidence.json")
+    run.add_argument("--run-dir", required=True, help="Workflow run directory")
+    run.add_argument("--out-dir", help="Delivery directory; required when running through package")
+    run.add_argument("--agent-mode", choices=["api", "host"], default="api", help="Model execution mode")
+    run.add_argument("--agent-config", help="Agent model config YAML; defaults to agents/openai.yaml in api mode")
+    run.add_argument("--resume", action="store_true", help="Resume an existing run directory")
+    run.add_argument(
+        "--until",
+        choices=run_runtime.RUN_STAGES,
+        help="Stop after a workflow stage for debugging",
+    )
 
     apply = subparsers.add_parser("apply", help="Apply an expert response JSON to a run")
     apply.add_argument("--run-dir", required=True, help="Existing run directory")
@@ -70,6 +86,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _segment_icons(args)
     if args.command == "detect-text":
         return _detect_text(args)
+    if args.command == "summarize-candidates":
+        return _summarize_candidates(args)
+    if args.command == "run":
+        return _run_workflow(args)
     if args.command == "apply":
         return _call_workflow(["apply-response", "--run-dir", args.run_dir, "--response", args.response])
     if args.command == "asset-review":
@@ -171,6 +191,29 @@ def _detect_text(args: argparse.Namespace) -> int:
         "span_count": len(payload.get("spans", [])) if isinstance(payload.get("spans"), list) else 0,
     }
     print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _summarize_candidates(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
+    path = run_runtime.summarize_candidates(run_dir)
+    print(json.dumps({"status": "ok", "candidate_summary": str(path)}, ensure_ascii=False))
+    return 0
+
+
+def _run_workflow(args: argparse.Namespace) -> int:
+    result = run_runtime.run_workflow(
+        run_runtime.RunOptions(
+            image=Path(args.image).expanduser() if args.image else None,
+            run_dir=Path(args.run_dir).expanduser(),
+            out_dir=Path(args.out_dir).expanduser() if args.out_dir else None,
+            agent_mode=args.agent_mode,
+            agent_config=Path(args.agent_config).expanduser() if args.agent_config else None,
+            resume=args.resume,
+            until=args.until,
+        )
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 

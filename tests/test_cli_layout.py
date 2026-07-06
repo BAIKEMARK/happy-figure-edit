@@ -33,6 +33,8 @@ class CliLayoutTest(unittest.TestCase):
             "prepare",
             "segment-icons",
             "detect-text",
+            "summarize-candidates",
+            "run",
             "apply",
             "asset-review",
             "package",
@@ -118,6 +120,13 @@ class CliLayoutTest(unittest.TestCase):
         self.assertIn("--run-dir", result.stdout)
         self.assertIn("--text-score", result.stdout)
         self.assertIn("--no-overlay", result.stdout)
+
+    def test_run_help_is_available(self) -> None:
+        result = self.run_module_cli("run", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        for flag in ["--image", "--run-dir", "--out-dir", "--agent-mode", "--agent-config", "--resume", "--until"]:
+            self.assertIn(flag, result.stdout)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,15 @@
+provider: openai
 interface:
   display_name: "Happy Figure Edit"
   short_description: "用 hfe CLI 将位图图表重建为可编辑 SVG 和 PPTX 文件"
   default_prompt: "Use $happy-figure-edit and the hfe CLI to rebuild this image as editable SVG and PPTX."
+stages:
+  reconstruct_draft:
+    model: ${HFE_RECONSTRUCT_MODEL}
+    prompt: prompts/reconstruct_draft.md
+    response_schema: happyfigure.edit.expert_response.v1
+  visual_revision:
+    model: ${HFE_REVISION_MODEL}
+    prompt: prompts/visual_revision.md
+    response_schema: happyfigure.edit.expert_response.v1
+    max_rounds: 2

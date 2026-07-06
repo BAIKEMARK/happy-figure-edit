@@ -1,0 +1,599 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import yaml
+
+from . import workflow
+from .segmentation import ocr_text, sam3
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+RUN_STAGES = [
+    "prepare",
+    "segment-icons",
+    "detect-text",
+    "summarize-candidates",
+    "reconstruct_draft",
+    "apply",
+    "visual_revision",
+    "package",
+]
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    image: Path | None
+    run_dir: Path
+    out_dir: Path | None
+    agent_mode: str
+    agent_config: Path | None
+    resume: bool
+    until: str | None
+
+
+class RuntimeHooks(Protocol):
+    def prepare(self, image: Path, run_dir: Path) -> None: ...
+
+    def segment_icons(self, run_dir: Path) -> None: ...
+
+    def detect_text(self, run_dir: Path) -> None: ...
+
+    def apply(self, run_dir: Path, response: Path) -> None: ...
+
+    def package(self, run_dir: Path, out_dir: Path) -> None: ...
+
+
+class DefaultHooks:
+    def prepare(self, image: Path, run_dir: Path) -> None:
+        old_argv = sys.argv
+        try:
+            sys.argv = ["hfe run prepare", "--image", str(image), "--out-dir", str(run_dir)]
+            workflow.main()
+        finally:
+            sys.argv = old_argv
+
+    def segment_icons(self, run_dir: Path) -> None:
+        image = input_image_path(run_dir)
+        old_argv = sys.argv
+        try:
+            sys.argv = [
+                "hfe run segment-icons",
+                "--image",
+                str(image),
+                "--out-dir",
+                str(run_dir / "sam3"),
+                "--prompts",
+                "icon",
+            ]
+            sam3.main()
+        finally:
+            sys.argv = old_argv
+
+    def detect_text(self, run_dir: Path) -> None:
+        ocr_text.detect_text_spans(input_image_path(run_dir), run_dir)
+
+    def apply(self, run_dir: Path, response: Path) -> None:
+        workflow.apply_expert_response(run_dir, response)
+
+    def package(self, run_dir: Path, out_dir: Path) -> None:
+        workflow.package_run(run_dir, out_dir)
+
+
+def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> dict[str, Any]:
+    hooks = hooks or DefaultHooks()
+    run_dir = options.run_dir.expanduser().resolve()
+    out_dir = options.out_dir.expanduser().resolve() if options.out_dir is not None else None
+    if options.agent_mode not in {"api", "host"}:
+        raise ValueError("--agent-mode must be either 'api' or 'host'")
+    if options.until is not None and options.until not in RUN_STAGES:
+        raise ValueError(f"Unknown --until stage: {options.until}")
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest = load_manifest(run_dir)
+    if options.image is None and not (options.resume and (run_dir / "evidence.json").is_file()):
+        raise ValueError("--image is required unless --resume is used with an existing evidence.json")
+
+    if should_run_prepare(options, run_dir):
+        hooks.prepare(options.image.expanduser().resolve(strict=True), run_dir)  # type: ignore[union-attr]
+        record_stage(run_dir, manifest, "prepare", "complete")
+    else:
+        record_stage(run_dir, manifest, "prepare", "skipped")
+    if stop_at(options, "prepare"):
+        return stop_result(run_dir, manifest, "prepare")
+
+    if not (options.resume and (run_dir / "sam3" / "sam_icon_crops.json").is_file()):
+        hooks.segment_icons(run_dir)
+        record_stage(run_dir, manifest, "segment-icons", "complete")
+    else:
+        record_stage(run_dir, manifest, "segment-icons", "skipped")
+    if stop_at(options, "segment-icons"):
+        return stop_result(run_dir, manifest, "segment-icons")
+
+    if not (options.resume and (run_dir / "ocr" / "text_spans.json").is_file()):
+        hooks.detect_text(run_dir)
+        record_stage(run_dir, manifest, "detect-text", "complete")
+    else:
+        record_stage(run_dir, manifest, "detect-text", "skipped")
+    if stop_at(options, "detect-text"):
+        return stop_result(run_dir, manifest, "detect-text")
+
+    summary_path = summarize_candidates(run_dir)
+    record_stage(run_dir, manifest, "summarize-candidates", "complete", {"output": rel(run_dir, summary_path)})
+    if stop_at(options, "summarize-candidates"):
+        return stop_result(run_dir, manifest, "summarize-candidates")
+
+    response_path = run_dir / "expert_response.json"
+    if not response_path.is_file():
+        model_result = run_model_stage("reconstruct_draft", options, run_dir, response_path)
+        if model_result["status"] == "awaiting_model_response":
+            record_stage(run_dir, manifest, "reconstruct_draft", "awaiting_model_response", model_result)
+            write_artifacts_index(run_dir, out_dir)
+            return finish_manifest(run_dir, manifest, "awaiting_model_response", model_result)
+        record_stage(run_dir, manifest, "reconstruct_draft", "complete", model_result)
+    else:
+        record_stage(run_dir, manifest, "reconstruct_draft", "skipped", {"response": rel(run_dir, response_path)})
+    if stop_at(options, "reconstruct_draft"):
+        return stop_result(run_dir, manifest, "reconstruct_draft")
+
+    hooks.apply(run_dir, response_path)
+    record_stage(run_dir, manifest, "apply", "complete", {"response": rel(run_dir, response_path)})
+    if stop_at(options, "apply"):
+        return stop_result(run_dir, manifest, "apply")
+
+    revision_result = run_visual_revision_loop(options, run_dir, response_path, hooks, manifest)
+    if revision_result["status"] in {"awaiting_model_response", "revision_limit_reached"}:
+        write_artifacts_index(run_dir, out_dir)
+        return finish_manifest(run_dir, manifest, revision_result["status"], revision_result)
+    if stop_at(options, "visual_revision"):
+        return stop_result(run_dir, manifest, "visual_revision")
+
+    if out_dir is None:
+        raise ValueError("--out-dir is required when running through package")
+    hooks.package(run_dir, out_dir)
+    record_stage(run_dir, manifest, "package", "complete", {"out_dir": str(out_dir)})
+    result = {
+        "status": "complete",
+        "run_dir": str(run_dir),
+        "out_dir": str(out_dir),
+        "revision_count": revision_result["revision_count"],
+    }
+    write_artifacts_index(run_dir, out_dir)
+    return finish_manifest(run_dir, manifest, "complete", result)
+
+
+def should_run_prepare(options: RunOptions, run_dir: Path) -> bool:
+    return not (options.resume and (run_dir / "evidence.json").is_file())
+
+
+def stop_at(options: RunOptions, stage: str) -> bool:
+    return options.until == stage
+
+
+def stop_result(run_dir: Path, manifest: dict[str, Any], stage: str) -> dict[str, Any]:
+    result = {"status": "stopped", "until": stage, "run_dir": str(run_dir)}
+    write_artifacts_index(run_dir, None)
+    return finish_manifest(run_dir, manifest, "stopped", result)
+
+
+def run_visual_revision_loop(
+    options: RunOptions,
+    run_dir: Path,
+    response_path: Path,
+    hooks: RuntimeHooks,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    config = load_agent_config(options.agent_config) if options.agent_mode == "api" and options.agent_config else {}
+    max_rounds = int(config.get("stages", {}).get("visual_revision", {}).get("max_rounds", 2) or 2)
+    revision_count = 0
+    while revision_count < max_rounds and quality_requests_revision(run_dir):
+        model_result = run_model_stage("visual_revision", options, run_dir, response_path)
+        if model_result["status"] == "awaiting_model_response":
+            record_stage(run_dir, manifest, "visual_revision", "awaiting_model_response", model_result)
+            return model_result
+        revision_count += 1
+        hooks.apply(run_dir, response_path)
+        record_stage(run_dir, manifest, "visual_revision", "complete", {"round": revision_count})
+    if revision_count == 0:
+        record_stage(run_dir, manifest, "visual_revision", "skipped", {"reason": "quality did not request revision"})
+    if revision_count >= max_rounds and quality_requests_revision(run_dir):
+        result = {
+            "status": "revision_limit_reached",
+            "stage": "visual_revision",
+            "revision_count": revision_count,
+            "max_rounds": max_rounds,
+            "run_dir": str(run_dir),
+        }
+        record_stage(run_dir, manifest, "visual_revision", "revision_limit_reached", result)
+        return result
+    return {"status": "complete", "revision_count": revision_count}
+
+
+def quality_requests_revision(run_dir: Path) -> bool:
+    path = run_dir / "quality_report.json"
+    if not path.is_file():
+        return False
+    try:
+        payload = read_json(path)
+    except Exception:
+        return False
+    return bool(payload.get("needs_revision") or payload.get("workflow_revision_required"))
+
+
+def run_model_stage(stage: str, options: RunOptions, run_dir: Path, response_path: Path) -> dict[str, Any]:
+    request_path = write_agent_request(stage, options, run_dir)
+    if options.agent_mode == "host":
+        host_response = run_dir / "agent_responses" / f"{stage}.json"
+        if not host_response.is_file():
+            return {
+                "status": "awaiting_model_response",
+                "mode": "host",
+                "stage": stage,
+                "request": rel(run_dir, request_path),
+                "expected_response": rel(run_dir, host_response),
+            }
+        response = load_model_response(host_response)
+        write_json(response_path, response)
+        return {"status": "complete", "mode": "host", "stage": stage, "response": rel(run_dir, response_path)}
+
+    config = load_agent_config(required_config(options.agent_config))
+    response = call_model_provider(config, stage, request_path, run_dir)
+    write_json(response_path, response)
+    response_copy = run_dir / "agent_responses" / f"{stage}.json"
+    response_copy.parent.mkdir(parents=True, exist_ok=True)
+    write_json(response_copy, response)
+    return {"status": "complete", "mode": "api", "stage": stage, "response": rel(run_dir, response_path)}
+
+
+def required_config(path: Path | None) -> Path:
+    if path is not None:
+        return path
+    default = PROJECT_ROOT / "agents" / "openai.yaml"
+    if default.is_file():
+        return default
+    raise ValueError("--agent-config is required for --agent-mode api")
+
+
+def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
+    config = load_agent_config(options.agent_config) if options.agent_config and options.agent_config.is_file() else {}
+    stage_config = config.get("stages", {}).get(stage, {}) if isinstance(config.get("stages"), dict) else {}
+    prompt_path = resolve_repo_path(stage_config.get("prompt") or f"prompts/{stage}.md")
+    prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
+    payload = {
+        "schema": "happyfigure.edit.agent_request.v1",
+        "stage": stage,
+        "agent_mode": options.agent_mode,
+        "response_schema": stage_config.get("response_schema", "happyfigure.edit.expert_response.v1"),
+        "prompt_path": rel(PROJECT_ROOT, prompt_path) if prompt_path.exists() else str(prompt_path),
+        "prompt": prompt,
+        "run_dir": str(run_dir),
+        "artifacts": agent_artifacts(run_dir, stage),
+    }
+    path = run_dir / "agent_requests" / f"{stage}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, payload)
+    return path
+
+
+def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
+    artifacts: dict[str, Any] = {
+        "evidence": artifact_ref(run_dir, "evidence.json"),
+        "candidate_summary": artifact_ref(run_dir, "candidate_summary.json"),
+        "sam_icon_crops": artifact_ref(run_dir, "sam3/sam_icon_crops.json"),
+        "ocr_text_spans": artifact_ref(run_dir, "ocr/text_spans.json"),
+        "original_image": str(input_image_path(run_dir)) if (run_dir / "evidence.json").is_file() else None,
+    }
+    if stage == "visual_revision":
+        artifacts.update(
+            {
+                "current_response": artifact_ref(run_dir, "expert_response.json"),
+                "rendered": artifact_ref(run_dir, "rendered.png"),
+                "diff": artifact_ref(run_dir, "diff.png"),
+                "quality_report": artifact_ref(run_dir, "quality_report.json"),
+                "quality_summary": artifact_ref(run_dir, "quality_summary.txt"),
+            }
+        )
+    return artifacts
+
+
+def artifact_ref(run_dir: Path, rel_path: str) -> str | None:
+    path = run_dir / rel_path
+    return rel_path if path.exists() else None
+
+
+def call_model_provider(config: dict[str, Any], stage: str, request_path: Path, run_dir: Path) -> dict[str, Any]:
+    provider = str(config.get("provider") or "").strip().lower()
+    stage_config = config.get("stages", {}).get(stage, {}) if isinstance(config.get("stages"), dict) else {}
+    started = time.time()
+    if provider == "openai":
+        response = call_openai(stage_config, request_path)
+        append_api_call(run_dir, stage, provider, stage_config, request_path, started, "ok")
+        return response
+    raise ValueError(f"Unsupported agent provider: {provider!r}")
+
+
+def call_openai(stage_config: dict[str, Any], request_path: Path) -> dict[str, Any]:
+    model = str(stage_config.get("model") or "").strip()
+    if not model or "${" in model:
+        raise RuntimeError("OpenAI stage config must define model, for example ${HFE_RECONSTRUCT_MODEL}.")
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY is required for agent provider 'openai'.")
+    request = read_json(request_path)
+    content: list[dict[str, Any]] = [
+        {
+            "type": "input_text",
+            "text": (
+                f"{request.get('prompt', '')}\n\n"
+                "Return the requested JSON only.\n\n"
+                f"Agent request:\n{json.dumps(request, ensure_ascii=False, indent=2)}"
+            ),
+        }
+    ]
+    image = request.get("artifacts", {}).get("original_image") if isinstance(request.get("artifacts"), dict) else None
+    if isinstance(image, str) and Path(image).is_file():
+        content.append({"type": "input_image", "image_url": image_data_url(Path(image))})
+    body = json.dumps({"model": model, "input": [{"role": "user", "content": content}]}, ensure_ascii=False).encode()
+    http_request = urllib.request.Request(
+        "https://api.openai.com/v1/responses",
+        data=body,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(http_request, timeout=180) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"OpenAI Responses API failed: HTTP {exc.code}: {detail}") from exc
+    text = extract_response_text(payload)
+    return json.loads(text)
+
+
+def image_data_url(path: Path) -> str:
+    suffix = path.suffix.lower()
+    media = "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
+    return f"data:{media};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+
+
+def extract_response_text(payload: dict[str, Any]) -> str:
+    output_text = payload.get("output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text.strip()
+    for item in payload.get("output", []) if isinstance(payload.get("output"), list) else []:
+        for content in item.get("content", []) if isinstance(item, dict) and isinstance(item.get("content"), list) else []:
+            if isinstance(content, dict):
+                text = content.get("text")
+                if isinstance(text, str) and text.strip():
+                    return text.strip()
+    raise RuntimeError("OpenAI response did not contain output JSON text.")
+
+
+def append_api_call(
+    run_dir: Path,
+    stage: str,
+    provider: str,
+    stage_config: dict[str, Any],
+    request_path: Path,
+    started: float,
+    status: str,
+) -> None:
+    record = {
+        "schema": "happyfigure.edit.api_call.v1",
+        "stage": stage,
+        "provider": provider,
+        "model": stage_config.get("model"),
+        "request": rel(run_dir, request_path),
+        "status": status,
+        "elapsed_ms": round((time.time() - started) * 1000, 2),
+    }
+    with (run_dir / "api_calls.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def load_model_response(path: Path) -> dict[str, Any]:
+    payload = read_json(path)
+    if isinstance(payload.get("expert_response"), dict):
+        payload = payload["expert_response"]
+    if payload.get("schema") != "happyfigure.edit.expert_response.v1":
+        raise ValueError(f"Model response must use schema happyfigure.edit.expert_response.v1: {path}")
+    return payload
+
+
+def summarize_candidates(run_dir: Path) -> Path:
+    sam = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json", {})
+    risks = read_json_if_exists(run_dir / "sam3" / "sam_icon_text_risks.json", {})
+    ocr = read_json_if_exists(run_dir / "ocr" / "text_spans.json", {})
+    sam_elements = sam.get("elements", []) if isinstance(sam.get("elements"), list) else []
+    risk_elements = risks.get("elements", []) if isinstance(risks.get("elements"), list) else []
+    spans = ocr.get("spans", []) if isinstance(ocr.get("spans"), list) else []
+    payload = {
+        "schema": "happyfigure.edit.candidate_summary.v1",
+        "counts": {
+            "sam_icons": len(sam_elements),
+            "ocr_text_spans": len(spans),
+            "sam_icon_text_risks": len(risk_elements),
+        },
+        "sam_icons": [
+            {
+                "box_id": row.get("box_id"),
+                "bbox": row.get("bbox"),
+                "score": row.get("score"),
+                "asset_strategy": row.get("asset_strategy", "crop_nobg"),
+            }
+            for row in sam_elements
+            if isinstance(row, dict)
+        ],
+        "ocr_text_spans": [
+            {
+                "text_id": row.get("text_id"),
+                "text": row.get("text"),
+                "bbox": row.get("bbox"),
+                "score": row.get("score"),
+                "role_hint": row.get("role_hint"),
+                "suppress_from_label_review": row.get("suppress_from_label_review"),
+            }
+            for row in spans
+            if isinstance(row, dict)
+        ],
+        "risk_items": risk_elements,
+        "notes": [
+            "OCR spans are evidence, not automatic SVG text.",
+            "SAM icon candidates remain crop_nobg image assets by default.",
+        ],
+    }
+    path = run_dir / "candidate_summary.json"
+    write_json(path, payload)
+    return path
+
+
+def load_agent_config(path: Path | None) -> dict[str, Any]:
+    if path is None:
+        return {}
+    raw = path.expanduser().read_text(encoding="utf-8")
+    resolved = substitute_env(raw)
+    payload = yaml.safe_load(resolved) or {}
+    if not isinstance(payload, dict):
+        raise ValueError(f"Agent config must be a mapping: {path}")
+    return payload
+
+
+def substitute_env(text: str) -> str:
+    for key, value in os.environ.items():
+        text = text.replace("${" + key + "}", value)
+    return text
+
+
+def resolve_repo_path(value: Any) -> Path:
+    path = Path(str(value)).expanduser()
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def input_image_path(run_dir: Path) -> Path:
+    evidence = read_json(run_dir / "evidence.json")
+    image = evidence.get("image")
+    if isinstance(image, dict) and isinstance(image.get("source"), str):
+        source = Path(image["source"]).expanduser()
+        if source.is_file():
+            return source.resolve()
+    artifacts = evidence.get("artifacts")
+    if isinstance(artifacts, dict) and isinstance(artifacts.get("input_asset"), str):
+        copied = run_dir / artifacts["input_asset"]
+        if copied.is_file():
+            return copied.resolve()
+    raise FileNotFoundError(f"Cannot resolve input image for run: {run_dir}")
+
+
+def load_manifest(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "run_manifest.json"
+    if path.is_file():
+        try:
+            return read_json(path)
+        except Exception:
+            pass
+    return {"schema": "happyfigure.edit.run_manifest.v1", "status": "running", "stages": []}
+
+
+def record_stage(
+    run_dir: Path,
+    manifest: dict[str, Any],
+    name: str,
+    status: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    stages = manifest.setdefault("stages", [])
+    if not isinstance(stages, list):
+        stages = []
+        manifest["stages"] = stages
+    stages.append({"name": name, "status": status, "time": timestamp(), "details": details or {}})
+    manifest["status"] = "running"
+    write_json(run_dir / "run_manifest.json", manifest)
+
+
+def finish_manifest(run_dir: Path, manifest: dict[str, Any], status: str, result: dict[str, Any]) -> dict[str, Any]:
+    manifest["status"] = status
+    manifest["result"] = result
+    manifest["updated_at"] = timestamp()
+    write_json(run_dir / "run_manifest.json", manifest)
+    return result
+
+
+def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
+    entries: list[dict[str, Any]] = []
+    for rel_path in [
+        "evidence.json",
+        "candidate_summary.json",
+        "expert_response.json",
+        "element_analysis.json",
+        "output.svg",
+        "rendered.png",
+        "diff.png",
+        "quality_report.json",
+        "quality_summary.txt",
+        "generated_assets.json",
+        "api_calls.jsonl",
+        "run_manifest.json",
+    ]:
+        path = run_dir / rel_path
+        if path.exists():
+            entries.append({"path": rel_path, "kind": artifact_kind(path), "size_bytes": path.stat().st_size})
+    for folder in ["sam3", "ocr", "agent_requests", "agent_responses", "assets"]:
+        base = run_dir / folder
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                entries.append({"path": rel(run_dir, path), "kind": artifact_kind(path), "size_bytes": path.stat().st_size})
+    if out_dir is not None and out_dir.exists():
+        for path in sorted(out_dir.rglob("*")):
+            if path.is_file():
+                entries.append({"path": str(path), "kind": "delivery", "size_bytes": path.stat().st_size})
+    payload = {"schema": "happyfigure.edit.artifacts_index.v1", "run_dir": str(run_dir), "artifacts": entries}
+    path = run_dir / "artifacts_index.json"
+    write_json(path, payload)
+    return path
+
+
+def artifact_kind(path: Path) -> str:
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+        return "image"
+    if path.suffix.lower() == ".json":
+        return "json"
+    if path.suffix.lower() == ".svg":
+        return "svg"
+    if path.suffix.lower() == ".pptx":
+        return "pptx"
+    return "file"
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_json_if_exists(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+    return read_json(path) if path.is_file() else default
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def rel(base: Path, path: Path) -> str:
+    try:
+        return str(path.relative_to(base))
+    except ValueError:
+        return str(path)
+
+
+def timestamp() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
