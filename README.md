@@ -228,7 +228,7 @@ hfe package --run-dir outputs/example/work --out-dir outputs/example/delivery
 
 这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，不会额外复制工作流 JSON/debug 文件，也不会生成内容相同的改名副本。
 
-旧入口仍兼容:
+低层调试入口:
 
 ```bash
 .venv/bin/python scripts/run_expert_mvp.py --image /path/to/input.png --out-dir outputs/example/work

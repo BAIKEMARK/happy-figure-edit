@@ -36,14 +36,14 @@ class RunRuntimeCliTest(unittest.TestCase):
             "--image",
             "--output-root",
             "--project-dir",
-            "--run-dir",
-            "--out-dir",
             "--agent-mode",
             "--agent-config",
             "--resume",
             "--until",
         ]:
             self.assertIn(flag, result.stdout)
+        self.assertNotIn("--run-dir", result.stdout)
+        self.assertNotIn("--out-dir", result.stdout)
 
 
 class RunRuntimeBehaviorTest(unittest.TestCase):
@@ -97,8 +97,6 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
         image = Path("/tmp/example.figure.png")
         run_dir, out_dir = run_runtime.resolve_project_paths(
             image=image,
-            run_dir=None,
-            out_dir=None,
             output_root=Path("outputs"),
             project_dir=None,
         )
@@ -111,8 +109,6 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
         run_dir, out_dir = run_runtime.resolve_project_paths(
             image=None,
-            run_dir=None,
-            out_dir=None,
             output_root=Path("outputs"),
             project_dir=Path("outputs/example"),
         )

@@ -92,24 +92,13 @@ class DefaultHooks:
 def resolve_project_paths(
     *,
     image: Path | None,
-    run_dir: Path | None,
-    out_dir: Path | None,
     output_root: Path,
     project_dir: Path | None,
 ) -> tuple[Path, Path]:
     if project_dir is not None:
         return project_dir / "work", project_dir / "delivery"
-    if run_dir is not None or out_dir is not None:
-        resolved_run = run_dir or ((out_dir or output_root / "delivery").parent / "work")
-        if out_dir is not None:
-            resolved_out = out_dir
-        elif resolved_run.name == "work":
-            resolved_out = resolved_run.parent / "delivery"
-        else:
-            resolved_out = resolved_run.parent / "delivery"
-        return resolved_run, resolved_out
     if image is None:
-        raise ValueError("--image is required unless --project-dir or --run-dir is provided")
+        raise ValueError("--image is required unless --project-dir is provided")
     project = output_root / image.stem
     return project / "work", project / "delivery"
 

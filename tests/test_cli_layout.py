@@ -129,14 +129,14 @@ class CliLayoutTest(unittest.TestCase):
             "--image",
             "--output-root",
             "--project-dir",
-            "--run-dir",
-            "--out-dir",
             "--agent-mode",
             "--agent-config",
             "--resume",
             "--until",
         ]:
             self.assertIn(flag, result.stdout)
+        self.assertNotIn("--run-dir", result.stdout)
+        self.assertNotIn("--out-dir", result.stdout)
 
 
 if __name__ == "__main__":
