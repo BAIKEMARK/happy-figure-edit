@@ -448,9 +448,10 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     response = read_json(response_path)
     if response.get("schema") != "happyfigure.edit.expert_response.v1":
         raise ValueError(f"Unexpected expert response schema: {response.get('schema')!r}")
-    analysis = response.get("element_analysis")
+    analysis = normalize_element_analysis_shape(response.get("element_analysis"), width, height)
     if not isinstance(analysis, dict):
         raise ValueError("expert response must contain element_analysis object")
+    response["element_analysis"] = analysis
     merge_sam3_icon_crops(out_dir, response, analysis)
     validate_element_analysis(analysis, width, height)
     validate_ocr_text_references(out_dir, analysis)
@@ -458,6 +459,8 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     svg = response.get("svg")
     if not isinstance(svg, str) or not svg.strip():
         raise ValueError("expert response must contain non-empty svg string")
+    svg = normalize_svg_canvas_root(svg, width, height)
+    response["svg"] = svg
     generated_assets_path = materialize_element_assets(out_dir, analysis)
     validate_svg(svg, out_dir, width, height)
 
@@ -500,6 +503,22 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         expert_response=response_rel_path,
         notes=["Expert response applied after local validation."],
     )
+
+
+def normalize_element_analysis_shape(value: Any, width: int, height: int) -> Any:
+    if not isinstance(value, list):
+        return value
+    return {
+        "schema": "happyfigure.edit.element_analysis.v1",
+        "source": "model_response_normalized",
+        "canvas": {"width": width, "height": height},
+        "strategy_summary": "Model returned element_analysis as a bare elements list; HFE wrapped it in the standard object shape.",
+        "elements": value,
+        "review": {
+            "status": "normalized",
+            "notable_adjustments": ["Wrapped bare element_analysis list as element_analysis.elements."],
+        },
+    }
 
 
 def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
@@ -1088,6 +1107,25 @@ def validate_svg(svg: str, out_dir: Path, width: int, height: int) -> None:
                 raise ValueError(f"SVG image href must be under assets/: {href}")
             if not (out_dir / href).is_file():
                 raise ValueError(f"SVG image href does not exist: {href}")
+
+
+def normalize_svg_canvas_root(svg: str, width: int, height: int) -> str:
+    root = ET.fromstring(svg)
+    if local_name(root.tag) != "svg":
+        return svg
+    if (
+        root.attrib.get("width") == str(width)
+        and root.attrib.get("height") == str(height)
+        and root.attrib.get("viewBox") == f"0 0 {width} {height}"
+    ):
+        return svg
+    match = re.search(r"<svg\b[^>]*>", svg)
+    if not match:
+        return svg
+    tag = match.group(0)
+    tag = re.sub(r"\s(?:width|height|viewBox)=(?:\"[^\"]*\"|'[^']*')", "", tag)
+    tag = tag[:-1] + f' width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+    return svg[: match.start()] + tag + svg[match.end() :]
 
 
 def write_editable_pptx_from_analysis(

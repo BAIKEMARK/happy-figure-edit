@@ -482,6 +482,70 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(len(attempts), 1)
 
+    def test_parse_responses_sse_returns_completed_response(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        completed = {
+            "type": "response.completed",
+            "response": {
+                "output": [
+                    {
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps(minimal_expert_response(80, 60)),
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+        stream = "event: response.completed\n" f"data: {json.dumps(completed)}\n\n"
+
+        payload = run_runtime.parse_responses_sse(stream)
+
+        self.assertEqual(
+            json.loads(run_runtime.extract_response_text(payload))["schema"],
+            "happyfigure.edit.expert_response.v1",
+        )
+
+    def test_parse_responses_sse_uses_output_text_delta_when_completed_output_is_empty(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        response = json.dumps(minimal_expert_response(80, 60))
+        completed = {"type": "response.completed", "response": {"output": []}}
+        stream = (
+            "event: response.output_text.delta\n"
+            f"data: {json.dumps({'type': 'response.output_text.delta', 'delta': response})}\n\n"
+            "event: response.completed\n"
+            f"data: {json.dumps(completed)}\n\n"
+        )
+
+        payload = run_runtime.parse_responses_sse(stream)
+
+        self.assertEqual(json.loads(payload["output_text"])["schema"], "happyfigure.edit.expert_response.v1")
+
+    def test_read_responses_sse_returns_at_completed_without_waiting_for_eof(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        response_text = json.dumps(minimal_expert_response(80, 60))
+        completed = {"type": "response.completed", "response": {"status": "completed", "output": []}}
+        stream = NonClosingSseStream(
+            [
+                b"event: response.output_text.delta\n",
+                f"data: {json.dumps({'type': 'response.output_text.delta', 'delta': response_text})}\n".encode(),
+                b"\n",
+                b"event: response.completed\n",
+                f"data: {json.dumps(completed)}\n".encode(),
+                b"\n",
+            ]
+        )
+
+        payload = run_runtime.read_responses_sse(stream)
+
+        self.assertEqual(json.loads(payload["output_text"])["schema"], "happyfigure.edit.expert_response.v1")
+        self.assertEqual(stream.read_count, 5)
+
 
 class HostFixtureHooks:
     def __init__(self) -> None:
@@ -580,3 +644,15 @@ def restore_env(key: str, value: str | None) -> None:
         os.environ.pop(key, None)
     else:
         os.environ[key] = value
+
+
+class NonClosingSseStream:
+    def __init__(self, lines: list[bytes]) -> None:
+        self.lines = lines
+        self.read_count = 0
+
+    def readline(self) -> bytes:
+        self.read_count += 1
+        if not self.lines:
+            raise AssertionError("stream reader waited for EOF after response.completed")
+        return self.lines.pop(0)

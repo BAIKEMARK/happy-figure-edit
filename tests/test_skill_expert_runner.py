@@ -19,6 +19,44 @@ SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
 
 
 class SkillExpertRunnerTest(unittest.TestCase):
+    def test_normalize_element_analysis_wraps_bare_element_list(self) -> None:
+        from happy_figure_edit import workflow
+
+        wrapped = workflow.normalize_element_analysis_shape(
+            [
+                {
+                    "box_id": "T001",
+                    "bbox": [0, 0, 10, 10],
+                    "kind": "text",
+                    "asset_strategy": "svg_self_draw",
+                }
+            ],
+            100,
+            80,
+        )
+
+        self.assertEqual(wrapped["schema"], "happyfigure.edit.element_analysis.v1")
+        self.assertEqual(wrapped["canvas"], {"width": 100, "height": 80})
+        self.assertEqual(wrapped["elements"][0]["box_id"], "T001")
+
+    def test_normalize_svg_canvas_root_sets_evidence_dimensions(self) -> None:
+        from happy_figure_edit import workflow
+
+        svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1366' height='768' viewBox='0 0 1366 768'></svg>"
+
+        normalized = workflow.normalize_svg_canvas_root(svg, 1376, 768)
+
+        self.assertIn('width="1376"', normalized)
+        self.assertIn('height="768"', normalized)
+        self.assertIn('viewBox="0 0 1376 768"', normalized)
+
+    def test_normalize_svg_canvas_root_keeps_matching_svg_unchanged(self) -> None:
+        from happy_figure_edit import workflow
+
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1376" height="768" viewBox="0 0 1376 768"><rect width="1" height="1"/></svg>'
+
+        self.assertEqual(workflow.normalize_svg_canvas_root(svg, 1376, 768), svg)
+
     def write_empty_sam3_icon_crops(self, out_dir: Path) -> None:
         sam3_dir = out_dir / "sam3"
         sam3_dir.mkdir()

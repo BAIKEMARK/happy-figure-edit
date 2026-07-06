@@ -371,7 +371,12 @@ def call_openai(
     reasoning_effort = str(stage_config.get("model_reasoning_effort") or os.environ.get("HFE_MODEL_REASONING_EFFORT") or "").strip()
     if reasoning_effort and "${" not in reasoning_effort:
         body["reasoning"] = {"effort": reasoning_effort}
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "curl/8.7.1",
+        "Accept": "*/*",
+    }
     url = responses_url(str(stage_config.get("api_base_url") or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com"))
     max_retries = int_setting(stage_config, "max_retries", "HFE_API_MAX_RETRIES", 2)
     retry_backoff = float_setting(stage_config, "retry_backoff_seconds", "HFE_API_RETRY_BACKOFF_SECONDS", 2.0)
@@ -439,10 +444,72 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeou
     )
     try:
         with urllib.request.urlopen(http_request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+            if "text/event-stream" in (response.headers.get("Content-Type") or ""):
+                return read_responses_sse(response)
+            text = response.read().decode("utf-8")
+            return json.loads(text)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"OpenAI Responses API failed: HTTP {exc.code}: {detail}") from exc
+
+
+def read_responses_sse(response: Any) -> dict[str, Any]:
+    latest_response: dict[str, Any] | None = None
+    output_text_parts: list[str] = []
+    while True:
+        raw_line = response.readline()
+        if not raw_line:
+            break
+        line = raw_line.decode("utf-8", errors="replace").strip()
+        if not line.startswith("data:"):
+            continue
+        parsed = parse_responses_sse_data(line.removeprefix("data:").strip(), output_text_parts)
+        if parsed is not None:
+            latest_response = parsed
+            if parsed.get("status") == "completed":
+                return parsed
+    if output_text_parts:
+        return {"output_text": "".join(output_text_parts)}
+    if latest_response is not None:
+        return latest_response
+    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+
+
+def parse_responses_sse(text: str) -> dict[str, Any]:
+    latest_response: dict[str, Any] | None = None
+    output_text_parts: list[str] = []
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        parsed = parse_responses_sse_data(data, output_text_parts)
+        if parsed is not None:
+            latest_response = parsed
+            if parsed.get("status") == "completed":
+                return parsed
+    if output_text_parts:
+        return {"output_text": "".join(output_text_parts)}
+    if latest_response is not None:
+        return latest_response
+    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+
+
+def parse_responses_sse_data(data: str, output_text_parts: list[str]) -> dict[str, Any] | None:
+    if not data or data == "[DONE]":
+        return None
+    payload = json.loads(data)
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("type") == "response.output_text.delta":
+        delta = payload.get("delta")
+        if isinstance(delta, str):
+            output_text_parts.append(delta)
+    response = payload.get("response")
+    if isinstance(response, dict):
+        if output_text_parts and not response.get("output"):
+            response["output_text"] = "".join(output_text_parts)
+        return response
+    return None
 
 
 def responses_url(base_url: str) -> str:
