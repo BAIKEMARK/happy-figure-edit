@@ -889,12 +889,21 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 "element_overlay.png",
                 "rendered.png",
                 "diff.png",
-                "quality_summary.txt",
-                "quality_report.json",
                 "run_status.json",
                 "assets/attention__nano-banana-pro.png",
             ]:
                 self.assertTrue((delivery_dir / required).exists(), required)
+            for work_only in [
+                "expert_response.json",
+                "element_analysis.json",
+                "quality_report.json",
+                "quality_summary.txt",
+                "generated_assets.json",
+                "asset_ai_review.json",
+                "crop_repair_report.json",
+                "output.trace.json",
+            ]:
+                self.assertFalse((delivery_dir / work_only).exists(), work_only)
             self.assertFalse((delivery_dir / "docs2kg_rebuild.svg").exists())
             self.assertFalse((delivery_dir / "docs2kg_rebuild.pptx").exists())
             self.assert_openable_pptx_without_repair_prone_minimal_package(delivery_dir / "output.pptx")
@@ -910,8 +919,63 @@ class SkillExpertRunnerTest(unittest.TestCase):
             manifest = json.loads((delivery_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["schema"], "happyfigure.edit.delivery_package.v1")
             self.assertEqual(manifest["missing_report_refs"], [])
+            self.assertNotIn("expert_response.json", manifest["copied"])
+            self.assertNotIn("quality_report.json", manifest["copied"])
             self.assertNotIn("docs2kg_rebuild.svg", manifest["copied"])
             self.assertNotIn("docs2kg_rebuild.pptx", manifest["copied"])
+
+    def test_package_run_removes_stale_work_only_delivery_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "run"
+            delivery_dir = root / "delivery"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(SAMPLE), "--out-dir", str(out_dir)], check=True)
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 2752, "height": 1536},
+                            "strategy_summary": "Package stale cleanup smoke response.",
+                            "elements": [
+                                {
+                                    "box_id": "T001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [0, 0, 2752, 160],
+                                    "kind": "text",
+                                    "asset_strategy": "svg_self_draw",
+                                    "confidence": "medium",
+                                    "reason": "Title is editable text.",
+                                    "evidence": ["Visible title at top."],
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="2752" height="1536" viewBox="0 0 2752 1536"><rect x="0" y="0" width="2752" height="1536" fill="white"/><text x="1376" y="90" text-anchor="middle" font-size="56">Transformer Technical Route Map</text></svg>',
+                        "notes": ["package stale cleanup smoke"],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            self.write_empty_sam3_icon_crops(out_dir)
+            subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                check=True,
+            )
+            delivery_dir.mkdir()
+            for stale in ["expert_response.json", "element_analysis.json", "quality_report.json", "output.trace.json"]:
+                (delivery_dir / stale).write_text("stale\n", encoding="utf-8")
+
+            subprocess.run(
+                [sys.executable, str(RUNNER), "package-run", "--run-dir", str(out_dir), "--out-dir", str(delivery_dir)],
+                check=True,
+            )
+
+            for stale in ["expert_response.json", "element_analysis.json", "quality_report.json", "output.trace.json"]:
+                self.assertFalse((delivery_dir / stale).exists(), stale)
 
     def write_asset_review_decisions_for_current_candidates(self, out_dir: Path) -> None:
         quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))

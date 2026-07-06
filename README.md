@@ -84,12 +84,10 @@ SAM3 权重和 runtime 不随 git 仓库提交。`hfe setup --with-sam3` 会尝�
 ```bash
 hfe run \
   --image /path/to/input.png \
-  --run-dir outputs/example_work \
-  --out-dir outputs/example \
   --agent-mode host
 ```
 
-`host` 模式会写入 `agent_requests/reconstruct_draft.json` 并等待 Codex/Claude Code 这类宿主模型按 `prompts/reconstruct_draft.md` 写回 `expert_response.json` 或 `agent_responses/reconstruct_draft.json`。之后用 `hfe run --resume ... --agent-mode host` 继续 `apply`、必要修正和 `package`。
+默认会创建 `outputs/<image-stem>/work` 和 `outputs/<image-stem>/delivery`。`host` 模式会写入 `work/agent_requests/reconstruct_draft.json` 并等待 Codex/Claude Code 这类宿主模型按 `prompts/reconstruct_draft.md` 写回 `work/expert_response.json` 或 `work/agent_responses/reconstruct_draft.json`。之后用 `hfe run --project-dir outputs/<image-stem> --resume --agent-mode host` 继续 `apply`、必要修正和 `package`。
 
 Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 
@@ -108,7 +106,7 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 
 ## 手动 CLI 流程
 
-下面所有命令都建议在包含 `SKILL.md` 的仓库根目录执行。不要 `cd` 到 `outputs/*_work` 后再用相对路径试命令。
+下面所有命令都建议在包含 `SKILL.md` 的仓库根目录执行。不要 `cd` 到 `outputs/*/work` 后再用相对路径试命令。
 
 如果已经配置模型 API，可以用 workflow-first 聚合命令。推荐把密钥和模型写到仓库根目录 `.env`，这个文件已被 `.gitignore` 忽略:
 
@@ -125,8 +123,6 @@ HFE_MODEL_REASONING_EFFORT=high
 ```bash
 hfe run \
   --image /path/to/input.png \
-  --run-dir outputs/example_work \
-  --out-dir outputs/example \
   --agent-mode api \
   --agent-config agents/openai.yaml
 ```
@@ -134,58 +130,58 @@ hfe run \
 调试时可以停在确定性阶段:
 
 ```bash
-hfe run --image /path/to/input.png --run-dir outputs/example_work --agent-mode api --until summarize-candidates
+hfe run --image /path/to/input.png --agent-mode api --until summarize-candidates
 ```
 
-这会生成 `run_manifest.json`、`artifacts_index.json`、`candidate_summary.json`，模型调用会额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
+这会在 `outputs/<image-stem>/work` 里生成 `run_manifest.json`、`artifacts_index.json`、`candidate_summary.json`，模型调用会额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
 
 准备运行目录:
 
 ```bash
-hfe prepare --image /path/to/input.png --run-dir outputs/example_work
+hfe prepare --image /path/to/input.png --run-dir outputs/example/work
 ```
 
 这一步会生成:
 
-- `outputs/example_work/evidence.json`: 原图尺寸和基础证据。
-- `outputs/example_work/element_overlay.png`: 初始占位叠加图，通常只有整图 fallback 框；不要用它做元素拆解。
-- `outputs/example_work/element_analysis.json`: 保守的元素分析。
-- `outputs/example_work/output.svg`: 保守兜底 SVG。
+- `outputs/example/work/evidence.json`: 原图尺寸和基础证据。
+- `outputs/example/work/element_overlay.png`: 初始占位叠加图，通常只有整图 fallback 框；不要用它做元素拆解。
+- `outputs/example/work/element_analysis.json`: 保守的元素分析。
+- `outputs/example/work/output.svg`: 保守兜底 SVG。
 
 必须运行 SAM3 识别 icon 候选:
 
 ```bash
-hfe segment-icons --run-dir outputs/example_work --prompts icon
+hfe segment-icons --run-dir outputs/example/work --prompts icon
 ```
 
-`sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json` 来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的多字符文字标成疑点；轻微贴边和单字符图形误识别不算复核；它不修改 SAM3 bbox。后续 `hfe apply` 会强制读取 `outputs/example_work/sam3/sam_icon_crops.json`，把这些 icon 候选并入最终 `element_analysis.elements` 并标记为锁定的 SAM3 crop。
+`sam_icon_crops.json` 已转换成 `crop_nobg` 图像资产候选。`sam_icon_text_risks.json` 来自本地 RapidOCR，会记录 icon bbox 附近的文字，并且只把明显跨入 bbox 边界的多字符文字标成疑点；轻微贴边和单字符图形误识别不算复核；它不修改 SAM3 bbox。后续 `hfe apply` 会强制读取 `outputs/example/work/sam3/sam_icon_crops.json`，把这些 icon 候选并入最终 `element_analysis.elements` 并标记为锁定的 SAM3 crop。
 
 如果这一步因为 SAM3 模型或运行时文件缺失而失败，直接停止并修复依赖。不要手动创建空的 `sam_icon_crops.json`，也不要跳过 SAM3 后继续 `hfe apply`。
 
 运行整图 OCR 文本候选检测:
 
 ```bash
-hfe detect-text --run-dir outputs/example_work
+hfe detect-text --run-dir outputs/example/work
 ```
 
 可选参数:
 
 ```bash
-hfe detect-text --run-dir outputs/example_work --text-score 0.5
-hfe detect-text --run-dir outputs/example_work --no-overlay
+hfe detect-text --run-dir outputs/example/work --text-score 0.5
+hfe detect-text --run-dir outputs/example/work --no-overlay
 ```
 
 这一步会生成:
 
-- `outputs/example_work/ocr/text_spans.json`: `TXT_###` 文本候选、bbox、polygon、置信度、估算字号/颜色和角色提示。
-- `outputs/example_work/ocr/text_overlay.png`: OCR 候选叠加图。
+- `outputs/example/work/ocr/text_spans.json`: `TXT_###` 文本候选、bbox、polygon、置信度、估算字号/颜色和角色提示。
+- `outputs/example/work/ocr/text_overlay.png`: OCR 候选叠加图。
 
 OCR 是证据层，不是自动文字化流程。`inside_icon_or_logo` 默认保留在 icon/logo 截图资产里；短小纯数字会标记为 `tiny_numeric_candidate` 并从普通 label review 里降噪。如果某个数字确实是重要标签，agent 仍可手动引用对应 `TXT_###`。
 
 汇总 SAM/OCR 候选:
 
 ```bash
-hfe summarize-candidates --run-dir outputs/example_work
+hfe summarize-candidates --run-dir outputs/example/work
 ```
 
 这一步会生成 `candidate_summary.json`，供 `reconstruct_draft` 模型阶段读取。
@@ -193,32 +189,32 @@ hfe summarize-candidates --run-dir outputs/example_work
 然后由 agent 根据原图和 `references/` 手写:
 
 ```text
-outputs/example_work/expert_response.json
+outputs/example/work/expert_response.json
 ```
 
 应用 expert response:
 
 ```bash
 hfe apply \
-  --run-dir outputs/example_work \
-  --response outputs/example_work/expert_response.json
+  --run-dir outputs/example/work \
+  --response outputs/example/work/expert_response.json
 ```
 
 成功后重点看这些文件:
 
-- `outputs/example_work/output.svg`: 可编辑 SVG。
-- `outputs/example_work/element_overlay.png`: 元素框叠加图。
-- `outputs/example_work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
-- `outputs/example_work/ocr/text_spans.json`: RapidOCR 整图文本候选，供 `source_candidate_ids` 引用。
-- `outputs/example_work/ocr/text_overlay.png`: 整图 OCR 候选叠加图。
-- `outputs/example_work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
-- `outputs/example_work/report.html`: 便于浏览的结果报告。
-- `outputs/example_work/rendered.png`: SVG 渲染结果。
-- `outputs/example_work/diff.png`: 原图与渲染图的差异。
-- `outputs/example_work/quality_summary.txt`: 优先阅读的短质量摘要。
-- `outputs/example_work/quality_report.json`: 差异指标和质量检查结果。
-- `outputs/example_work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
-- `outputs/example_work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
+- `outputs/example/work/output.svg`: 可编辑 SVG。
+- `outputs/example/work/element_overlay.png`: 元素框叠加图。
+- `outputs/example/work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
+- `outputs/example/work/ocr/text_spans.json`: RapidOCR 整图文本候选，供 `source_candidate_ids` 引用。
+- `outputs/example/work/ocr/text_overlay.png`: 整图 OCR 候选叠加图。
+- `outputs/example/work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
+- `outputs/example/work/report.html`: 便于浏览的结果报告。
+- `outputs/example/work/rendered.png`: SVG 渲染结果。
+- `outputs/example/work/diff.png`: 原图与渲染图的差异。
+- `outputs/example/work/quality_summary.txt`: 优先阅读的短质量摘要。
+- `outputs/example/work/quality_report.json`: 差异指标和质量检查结果。
+- `outputs/example/work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
+- `outputs/example/work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
 `hfe apply` 后由 agent/VLM 优先检查原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox；如果统一 overlay 明确显示 SAM3 bbox 错了，agent/VLM 可以在 `expert_response.json` 里用同名 `SAM_ICON_###` 写入修正 bbox，CLI 会记录 `original_sam3_bbox` 并继续锁定这个修正结果。只有非 SAM3 crop 需要调试时，才运行 `hfe asset-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。
 
@@ -227,19 +223,19 @@ hfe apply \
 生成交付目录:
 
 ```bash
-hfe package --run-dir outputs/example_work --out-dir outputs/example
+hfe package --run-dir outputs/example/work --out-dir outputs/example/delivery
 ```
 
-这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，不会额外生成内容相同的改名副本。
+这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，不会额外复制工作流 JSON/debug 文件，也不会生成内容相同的改名副本。
 
 旧入口仍兼容:
 
 ```bash
-.venv/bin/python scripts/run_expert_mvp.py --image /path/to/input.png --out-dir outputs/example_work
-.venv/bin/python scripts/sam_segment.py --image /path/to/input.png --out-dir outputs/example_work/sam3 --prompts icon
-.venv/bin/hfe detect-text --run-dir outputs/example_work
-.venv/bin/python scripts/run_expert_mvp.py apply-response --run-dir outputs/example_work --response outputs/example_work/expert_response.json
-.venv/bin/python scripts/run_expert_mvp.py package-run --run-dir outputs/example_work --out-dir outputs/example
+.venv/bin/python scripts/run_expert_mvp.py --image /path/to/input.png --out-dir outputs/example/work
+.venv/bin/python scripts/sam_segment.py --image /path/to/input.png --out-dir outputs/example/work/sam3 --prompts icon
+.venv/bin/hfe detect-text --run-dir outputs/example/work
+.venv/bin/python scripts/run_expert_mvp.py apply-response --run-dir outputs/example/work --response outputs/example/work/expert_response.json
+.venv/bin/python scripts/run_expert_mvp.py package-run --run-dir outputs/example/work --out-dir outputs/example/delivery
 ```
 
 ## 代码结构

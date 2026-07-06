@@ -125,7 +125,17 @@ class CliLayoutTest(unittest.TestCase):
         result = self.run_module_cli("run", "--help")
 
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        for flag in ["--image", "--run-dir", "--out-dir", "--agent-mode", "--agent-config", "--resume", "--until"]:
+        for flag in [
+            "--image",
+            "--output-root",
+            "--project-dir",
+            "--run-dir",
+            "--out-dir",
+            "--agent-mode",
+            "--agent-config",
+            "--resume",
+            "--until",
+        ]:
             self.assertIn(flag, result.stdout)
 
 

@@ -32,7 +32,17 @@ class RunRuntimeCliTest(unittest.TestCase):
         result = self.run_module_cli("run", "--help")
 
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        for flag in ["--image", "--run-dir", "--out-dir", "--agent-mode", "--agent-config", "--resume", "--until"]:
+        for flag in [
+            "--image",
+            "--output-root",
+            "--project-dir",
+            "--run-dir",
+            "--out-dir",
+            "--agent-mode",
+            "--agent-config",
+            "--resume",
+            "--until",
+        ]:
             self.assertIn(flag, result.stdout)
 
 
@@ -80,6 +90,35 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["status"], "awaiting_model_response")
             self.assertIn("reconstruct_draft", [stage["name"] for stage in manifest["stages"]])
+
+    def test_default_project_paths_use_image_name_work_and_delivery(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        image = Path("/tmp/example.figure.png")
+        run_dir, out_dir = run_runtime.resolve_project_paths(
+            image=image,
+            run_dir=None,
+            out_dir=None,
+            output_root=Path("outputs"),
+            project_dir=None,
+        )
+
+        self.assertEqual(run_dir, Path("outputs") / "example.figure" / "work")
+        self.assertEqual(out_dir, Path("outputs") / "example.figure" / "delivery")
+
+    def test_project_dir_resume_without_image_uses_work_and_delivery_children(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        run_dir, out_dir = run_runtime.resolve_project_paths(
+            image=None,
+            run_dir=None,
+            out_dir=None,
+            output_root=Path("outputs"),
+            project_dir=Path("outputs/example"),
+        )
+
+        self.assertEqual(run_dir, Path("outputs/example/work"))
+        self.assertEqual(out_dir, Path("outputs/example/delivery"))
 
     def test_host_resume_runs_apply_package_and_records_artifacts(self) -> None:
         from happy_figure_edit import run_runtime

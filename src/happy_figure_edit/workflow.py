@@ -688,36 +688,29 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     figma_paths = ensure_figma_delivery(run_dir)
     refresh_packaged_run_status(run_dir, pptx_path)
     out_dir.mkdir(parents=True, exist_ok=True)
+    remove_stale_work_only_delivery_files(out_dir)
     copied: list[str] = []
     for filename in [
         "report.html",
         "run_status.json",
-        "quality_report.json",
-        "quality_summary.txt",
-        "asset_ai_review.json",
-        "crop_repair_report.json",
-        "element_overlay.png",
-        "rendered.png",
-        "diff.png",
         "output.svg",
         "output.pptx",
-        "generated_assets.json",
-        "element_analysis.json",
-        "expert_response.json",
-        "output.trace.json",
     ]:
         source = run_dir / filename
         if source.is_file():
             shutil.copy2(source, out_dir / filename)
             copied.append(filename)
+    for ref in report_relative_refs(run_dir / "report.html"):
+        source = run_dir / ref
+        target = out_dir / ref
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            copied.append(ref)
     assets_source = run_dir / "assets"
     if assets_source.is_dir():
         shutil.copytree(assets_source, out_dir / "assets", dirs_exist_ok=True)
         copied.extend(str(path.relative_to(run_dir)) for path in sorted(assets_source.glob("**/*")) if path.is_file())
-    asset_review_source = run_dir / "asset_review_tiles"
-    if asset_review_source.is_dir():
-        shutil.copytree(asset_review_source, out_dir / "asset_review_tiles", dirs_exist_ok=True)
-        copied.extend(str(path.relative_to(run_dir)) for path in sorted(asset_review_source.glob("**/*")) if path.is_file())
     figma_source = run_dir / "figma"
     if figma_source.is_dir():
         shutil.copytree(figma_source, out_dir / "figma", dirs_exist_ok=True)
@@ -737,6 +730,25 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     if missing_refs:
         raise ValueError(f"delivery report has missing relative refs: {missing_refs}")
     return manifest_path
+
+
+def remove_stale_work_only_delivery_files(out_dir: Path) -> None:
+    for filename in [
+        "quality_report.json",
+        "quality_summary.txt",
+        "asset_ai_review.json",
+        "crop_repair_report.json",
+        "generated_assets.json",
+        "element_analysis.json",
+        "expert_response.json",
+        "output.trace.json",
+    ]:
+        path = out_dir / filename
+        if path.is_file():
+            path.unlink()
+    stale_tiles = out_dir / "asset_review_tiles"
+    if stale_tiles.is_dir():
+        shutil.rmtree(stale_tiles)
 
 
 def ensure_asset_review_gate_complete(run_dir: Path) -> None:

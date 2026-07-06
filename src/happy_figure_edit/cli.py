@@ -32,9 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     summarize.add_argument("--run-dir", required=True, help="Existing run directory")
 
     run = subparsers.add_parser("run", help="Run the workflow-first reconstruction pipeline")
-    run.add_argument("--image", help="Input image path; required unless --resume has existing evidence.json")
-    run.add_argument("--run-dir", required=True, help="Workflow run directory")
-    run.add_argument("--out-dir", help="Delivery directory; required when running through package")
+    run.add_argument("--image", help="Input image path; required unless --project-dir or --run-dir is provided")
+    run.add_argument("--output-root", default="outputs", help="Root for default outputs/<image-stem> project directories")
+    run.add_argument("--project-dir", help="Project directory containing work/ and delivery/")
+    run.add_argument("--run-dir", help="Compatibility: explicit workflow run directory")
+    run.add_argument("--out-dir", help="Compatibility: explicit delivery directory")
     run.add_argument("--agent-mode", choices=["api", "host"], default="api", help="Model execution mode")
     run.add_argument("--agent-config", help="Agent model config YAML; defaults to agents/openai.yaml in api mode")
     run.add_argument("--resume", action="store_true", help="Resume an existing run directory")
@@ -202,11 +204,19 @@ def _summarize_candidates(args: argparse.Namespace) -> int:
 
 
 def _run_workflow(args: argparse.Namespace) -> int:
+    image = Path(args.image).expanduser() if args.image else None
+    run_dir, out_dir = run_runtime.resolve_project_paths(
+        image=image,
+        run_dir=Path(args.run_dir).expanduser() if args.run_dir else None,
+        out_dir=Path(args.out_dir).expanduser() if args.out_dir else None,
+        output_root=Path(args.output_root).expanduser(),
+        project_dir=Path(args.project_dir).expanduser() if args.project_dir else None,
+    )
     result = run_runtime.run_workflow(
         run_runtime.RunOptions(
-            image=Path(args.image).expanduser() if args.image else None,
-            run_dir=Path(args.run_dir).expanduser(),
-            out_dir=Path(args.out_dir).expanduser() if args.out_dir else None,
+            image=image,
+            run_dir=run_dir,
+            out_dir=out_dir,
             agent_mode=args.agent_mode,
             agent_config=Path(args.agent_config).expanduser() if args.agent_config else None,
             resume=args.resume,
