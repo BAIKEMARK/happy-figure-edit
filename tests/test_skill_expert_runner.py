@@ -489,6 +489,9 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(sam_icon["review_policy"], "preserve_bbox")
             self.assertEqual(sam_icon["ocr_text_risk"]["risks"], ["text_crosses_icon_boundary"])
             self.assertTrue((out_dir / "assets" / "SAM_ICON_001.png").is_file())
+            svg_text = (out_dir / "output.svg").read_text(encoding="utf-8")
+            self.assertIn('href="assets/SAM_ICON_001.png"', svg_text)
+            self.assertIn('data-box-id="SAM_ICON_001"', svg_text)
             self.assertTrue((out_dir / "element_overlay.png").is_file())
             copied_response = json.loads((out_dir / "expert_response.json").read_text(encoding="utf-8"))
             self.assertTrue(

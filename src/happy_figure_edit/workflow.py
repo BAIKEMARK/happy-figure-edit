@@ -462,6 +462,14 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     svg = normalize_svg_canvas_root(svg, width, height)
     response["svg"] = svg
     generated_assets_path = materialize_element_assets(out_dir, analysis)
+    svg, inserted_asset_refs = ensure_svg_crop_asset_refs(svg, out_dir, analysis)
+    if inserted_asset_refs:
+        response["svg"] = svg
+        notes = response.setdefault("notes", [])
+        if isinstance(notes, list):
+            notes.append(
+                f"Auto-inserted {len(inserted_asset_refs)} missing crop asset image reference(s)."
+            )
     validate_svg(svg, out_dir, width, height)
 
     analysis_path = out_dir / "element_analysis.json"
@@ -1062,6 +1070,63 @@ def validate_asset_strategy_policy(response: dict[str, Any], analysis: dict[str,
             "but no crop_nobg element was provided. Split those foreground objects into "
             "tight bbox crop_nobg elements and reference assets/<box_id>.png in the SVG."
         )
+
+
+def ensure_svg_crop_asset_refs(svg: str, out_dir: Path, analysis: dict[str, Any]) -> tuple[str, list[str]]:
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        return svg, []
+    existing_hrefs = svg_image_hrefs(svg)
+    insertions: list[str] = []
+    inserted_refs: list[str] = []
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        strategy = element.get("asset_strategy")
+        if strategy not in {"crop", "crop_nobg"}:
+            continue
+        box_id = str(element.get("box_id") or "").strip()
+        bbox = element.get("bbox")
+        if not box_id or not valid_bbox_xywh(bbox):
+            continue
+        href = f"assets/{safe_filename(box_id)}.png"
+        if href in existing_hrefs:
+            continue
+        if not (out_dir / href).is_file():
+            raise ValueError(f"crop asset for element {box_id} was not generated: {href}")
+        x, y, width, height = bbox
+        insertions.append(
+            '<image '
+            f'href="{svg_attr(href)}" '
+            f'x="{x}" y="{y}" width="{width}" height="{height}" '
+            'preserveAspectRatio="none" '
+            f'data-box-id="{svg_attr(box_id)}" '
+            f'data-asset-strategy="{svg_attr(str(strategy))}"/>'
+        )
+        inserted_refs.append(href)
+        existing_hrefs.add(href)
+    if not insertions:
+        return svg, []
+    closing = re.search(r"</svg\s*>\s*$", svg, flags=re.IGNORECASE)
+    if not closing:
+        raise ValueError("SVG root must contain a closing </svg> tag before crop assets can be inserted")
+    updated = svg[: closing.start()] + "\n" + "\n".join(insertions) + "\n" + svg[closing.start() :]
+    return updated, inserted_refs
+
+
+def svg_image_hrefs(svg: str) -> set[str]:
+    root = ET.fromstring(svg)
+    return {
+        href
+        for element in root.iter()
+        if local_name(element.tag) == "image"
+        for href in [image_href(element)]
+        if href
+    }
+
+
+def svg_attr(value: str) -> str:
+    return escape(value, {'"': "&quot;"})
 
 
 def validate_svg(svg: str, out_dir: Path, width: int, height: int) -> None:

@@ -283,6 +283,7 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
     stage_config = config.get("stages", {}).get(stage, {}) if isinstance(config.get("stages"), dict) else {}
     prompt_path = resolve_repo_path(stage_config.get("prompt") or f"prompts/{stage}.md")
     prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
+    artifacts = agent_artifacts(run_dir, stage)
     payload = {
         "schema": "happyfigure.edit.agent_request.v1",
         "stage": stage,
@@ -291,7 +292,8 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "prompt_path": rel(PROJECT_ROOT, prompt_path) if prompt_path.exists() else str(prompt_path),
         "prompt": prompt,
         "run_dir": str(run_dir),
-        "artifacts": agent_artifacts(run_dir, stage),
+        "artifacts": artifacts,
+        "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
     }
     path = run_dir / "agent_requests" / f"{stage}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -323,6 +325,25 @@ def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
 def artifact_ref(run_dir: Path, rel_path: str) -> str | None:
     path = run_dir / rel_path
     return rel_path if path.exists() else None
+
+
+def embedded_agent_artifacts(run_dir: Path, artifacts: dict[str, Any]) -> dict[str, Any]:
+    embedded: dict[str, Any] = {}
+    for name, ref in artifacts.items():
+        if not isinstance(ref, str):
+            continue
+        path = Path(ref)
+        if path.is_absolute():
+            continue
+        artifact_path = run_dir / path
+        if not artifact_path.is_file():
+            continue
+        suffix = artifact_path.suffix.lower()
+        if suffix == ".json":
+            embedded[name] = read_json(artifact_path)
+        elif suffix in {".txt", ".md"}:
+            embedded[name] = artifact_path.read_text(encoding="utf-8")
+    return embedded
 
 
 def call_model_provider(config: dict[str, Any], stage: str, request_path: Path, run_dir: Path) -> dict[str, Any]:

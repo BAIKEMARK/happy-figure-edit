@@ -91,6 +91,37 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertEqual(manifest["status"], "awaiting_model_response")
             self.assertIn("reconstruct_draft", [stage["name"] for stage in manifest["stages"]])
 
+    def test_agent_request_embeds_sam_and_ocr_candidate_payloads(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=root / "delivery",
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=False,
+                    until=None,
+                ),
+                hooks=CandidateFixtureHooks(),
+            )
+
+            self.assertEqual(result["status"], "awaiting_model_response")
+            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            embedded = request["embedded_artifacts"]
+            self.assertEqual(embedded["sam_icon_crops"]["elements"][0]["box_id"], "SAM_ICON_001")
+            self.assertEqual(embedded["ocr_text_spans"]["spans"][0]["text_id"], "TXT_001")
+            request_text = json.dumps(request, ensure_ascii=False)
+            self.assertIn("SAM_ICON_001", request_text)
+            self.assertIn("TXT_001", request_text)
+
     def test_default_project_paths_use_image_name_work_and_delivery(self) -> None:
         from happy_figure_edit import run_runtime
 
@@ -606,6 +637,52 @@ class RevisionNeededHooks(HostFixtureHooks):
         (run_dir / "output.svg").write_text(payload["svg"] + "\n", encoding="utf-8")
         write_json(run_dir / "quality_report.json", {"schema": "host_fixture", "needs_revision": True})
         (run_dir / "quality_summary.txt").write_text("revision required\n", encoding="utf-8")
+
+
+class CandidateFixtureHooks(HostFixtureHooks):
+    def segment_icons(self, run_dir: Path) -> None:
+        self.calls.append("segment-icons")
+        sam_dir = run_dir / "sam3"
+        sam_dir.mkdir(exist_ok=True)
+        write_json(
+            sam_dir / "sam_icon_crops.json",
+            {
+                "schema": "happyfigure.edit.sam3_icon_crops.v1",
+                "elements": [
+                    {
+                        "box_id": "SAM_ICON_001",
+                        "kind": "icon",
+                        "bbox": [10, 12, 18, 16],
+                        "asset_strategy": "crop_nobg",
+                        "source": "sam3",
+                        "sam3_region_id": "icon_001",
+                        "score": 0.91,
+                    }
+                ],
+            },
+        )
+
+    def detect_text(self, run_dir: Path) -> None:
+        self.calls.append("detect-text")
+        ocr_dir = run_dir / "ocr"
+        ocr_dir.mkdir(exist_ok=True)
+        write_json(
+            ocr_dir / "text_spans.json",
+            {
+                "schema": "happyfigure.edit.ocr_text_spans.v1",
+                "spans": [
+                    {
+                        "text_id": "TXT_001",
+                        "text": "Encoder",
+                        "bbox": [32, 10, 42, 12],
+                        "polygon": [[32, 10], [74, 10], [74, 22], [32, 22]],
+                        "score": 0.95,
+                        "role_hint": "primary_text_candidate",
+                        "suppress_from_label_review": False,
+                    }
+                ],
+            },
+        )
 
 
 def minimal_expert_response(width: int, height: int) -> dict:
