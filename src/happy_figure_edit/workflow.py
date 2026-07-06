@@ -501,6 +501,9 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     }
     if generated_assets_path is not None:
         outputs["generated_assets"] = generated_assets_path
+    text_cleanup_path = out_dir / "text_cleanup_report.json"
+    if text_cleanup_path.is_file():
+        outputs["text_cleanup_report"] = text_cleanup_path
     if repair_path is not None:
         outputs["crop_repair_report"] = repair_path
 

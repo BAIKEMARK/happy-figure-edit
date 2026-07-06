@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +20,9 @@ FALLBACK_RMBG_MODEL_PATHS = [
     PROJECT_ROOT / "models" / "rmbg" / "model.onnx",
     PROJECT_ROOT / ".local" / "rmbg" / "model.onnx",
 ]
+TEXT_CLEANUP_SCHEMA = "happyfigure.edit.text_cleanup_report.v1"
+TEXT_CLEANUP_LENGTH_SHRINK_RATIO = 0.08
+TEXT_CLEANUP_HEIGHT_SHRINK_RATIO = 0.10
 
 
 def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path | None:
@@ -31,6 +34,8 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
     assets_dir = out_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, Any] = {}
+    text_spans = read_text_cleanup_spans(out_dir)
+    text_cleanup_report: list[dict[str, Any]] = []
     needs_background_removal = any(
         isinstance(element, dict) and element.get("asset_strategy") == "crop_nobg" for element in elements
     )
@@ -57,9 +62,20 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
             bottom = min(height, y + h + padding)
             if right <= left or bottom <= top:
                 continue
-            cropped = original.crop((left, top, right, bottom))
+            crop_bbox = [left, top, right - left, bottom - top]
+            source_crop = original.crop((left, top, right, bottom)).convert("RGBA")
+            cropped = source_crop
             if strategy == "crop_nobg":
                 cropped = rmbg.remove_background(cropped) if rmbg is not None else remove_background_lightweight(cropped)
+            cleanup_items = text_cleanup_items_for_element(str(box_id), crop_bbox, text_spans, cropped.size)
+            if cleanup_items:
+                cropped, cleanup_records = apply_text_cleanup_fill(
+                    cropped,
+                    source_crop,
+                    cleanup_items,
+                    box_id=str(box_id),
+                )
+                text_cleanup_report.extend(cleanup_records)
             filename = f"{safe_box_asset_stem(box_id)}.png"
             asset_path = assets_dir / filename
             cropped.save(asset_path)
@@ -67,16 +83,36 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                 "path": rel(out_dir, asset_path),
                 "strategy": strategy,
                 "bbox": bbox,
-                "crop_bbox": [left, top, right - left, bottom - top],
+                "crop_bbox": crop_bbox,
             }
             if strategy == "crop_nobg":
                 asset_record["background_removal"] = (
                     rmbg.metadata() if rmbg is not None else lightweight_background_removal_metadata()
                 )
+            if cleanup_items:
+                asset_record["text_cleanup"] = {
+                    "method": "fill_median_bbox",
+                    "applied_count": len(cleanup_items),
+                    "text_ids": [item["text_id"] for item in cleanup_items],
+                }
             generated[box_id] = asset_record
 
     if not generated:
         return None
+    if text_cleanup_report:
+        write_json(
+            out_dir / "text_cleanup_report.json",
+            {
+                "schema": TEXT_CLEANUP_SCHEMA,
+                "policy": {
+                    "method": "fill_median_bbox",
+                    "length_shrink_ratio": TEXT_CLEANUP_LENGTH_SHRINK_RATIO,
+                    "height_shrink_ratio": TEXT_CLEANUP_HEIGHT_SHRINK_RATIO,
+                    "scope": "only OCR spans marked icon_boundary_text_conflict",
+                },
+                "applied": text_cleanup_report,
+            },
+        )
     manifest_path = out_dir / "generated_assets.json"
     write_json(
         manifest_path,
@@ -86,6 +122,205 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
         },
     )
     return manifest_path
+
+
+def read_text_cleanup_spans(out_dir: Path) -> list[dict[str, Any]]:
+    path = out_dir / "ocr" / "text_spans.json"
+    if not path.is_file():
+        return []
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.ocr_text_spans.v1":
+        return []
+    spans = payload.get("spans")
+    if not isinstance(spans, list):
+        return []
+    return [
+        span
+        for span in spans
+        if isinstance(span, dict) and span.get("role_hint") == "icon_boundary_text_conflict"
+    ]
+
+
+def text_cleanup_items_for_element(
+    box_id: str,
+    crop_bbox: list[int],
+    spans: list[dict[str, Any]],
+    crop_size: tuple[int, int],
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for span in spans:
+        if not span_matches_box(span, box_id):
+            continue
+        text_bbox = span.get("bbox")
+        if not valid_xywh_values(text_bbox):
+            continue
+        local_rect = local_intersection_rect([int(value) for value in text_bbox], crop_bbox)
+        if local_rect is None:
+            continue
+        cleanup_rect = shrink_boundary_text_rect(
+            local_rect,
+            crop_size,
+            length_ratio=TEXT_CLEANUP_LENGTH_SHRINK_RATIO,
+            height_ratio=TEXT_CLEANUP_HEIGHT_SHRINK_RATIO,
+        )
+        if cleanup_rect is None:
+            continue
+        items.append(
+            {
+                "text_id": str(span.get("text_id") or ""),
+                "text": str(span.get("text") or ""),
+                "ocr_bbox": text_bbox,
+                "local_rect": local_rect,
+                "cleanup_rect": cleanup_rect,
+            }
+        )
+    return items
+
+
+def span_matches_box(span: dict[str, Any], box_id: str) -> bool:
+    classification = span.get("icon_classification")
+    if isinstance(classification, dict):
+        return classification.get("box_id") == box_id and classification.get("placement") == "crosses_icon_boundary"
+    return False
+
+
+def local_intersection_rect(text_bbox: list[int], crop_bbox: list[int]) -> list[int] | None:
+    tx, ty, tw, th = text_bbox
+    cx, cy, cw, ch = crop_bbox
+    left = max(tx, cx)
+    top = max(ty, cy)
+    right = min(tx + tw, cx + cw)
+    bottom = min(ty + th, cy + ch)
+    if right <= left or bottom <= top:
+        return None
+    return [left - cx, top - cy, right - cx, bottom - cy]
+
+
+def shrink_boundary_text_rect(
+    rect: list[int],
+    crop_size: tuple[int, int],
+    *,
+    length_ratio: float,
+    height_ratio: float,
+) -> list[int] | None:
+    x0, y0, x1, y1 = rect
+    width, height = crop_size
+    margin = max(2, round(min(width, height) * 0.02))
+    touch_left = x0 <= margin
+    touch_top = y0 <= margin
+    touch_right = x1 >= width - margin
+    touch_bottom = y1 >= height - margin
+    rect_width = max(1, x1 - x0)
+    rect_height = max(1, y1 - y0)
+    length_x = max(1, round(rect_width * length_ratio))
+    length_y = max(1, round(rect_height * length_ratio))
+    height_x = max(1, round(rect_width * height_ratio))
+    height_y = max(1, round(rect_height * height_ratio))
+    nx0, ny0, nx1, ny1 = x0, y0, x1, y1
+
+    horizontal_boundary = touch_left or touch_right
+    vertical_boundary = touch_top or touch_bottom
+    if horizontal_boundary and not vertical_boundary:
+        if not touch_left:
+            nx0 += length_x
+        if not touch_right:
+            nx1 -= length_x
+        if not touch_top:
+            ny0 += height_y
+        if not touch_bottom:
+            ny1 -= height_y
+    elif vertical_boundary and not horizontal_boundary:
+        if not touch_top:
+            ny0 += length_y
+        if not touch_bottom:
+            ny1 -= length_y
+        if not touch_left:
+            nx0 += height_x
+        if not touch_right:
+            nx1 -= height_x
+    else:
+        if not touch_left:
+            nx0 += length_x
+        if not touch_right:
+            nx1 -= length_x
+        if not touch_top:
+            ny0 += height_y
+        if not touch_bottom:
+            ny1 -= height_y
+
+    if nx1 <= nx0 or ny1 <= ny0:
+        return None
+    return [nx0, ny0, nx1, ny1]
+
+
+def apply_text_cleanup_fill(
+    image: Image.Image,
+    reference: Image.Image,
+    cleanup_items: list[dict[str, Any]],
+    *,
+    box_id: str,
+) -> tuple[Image.Image, list[dict[str, Any]]]:
+    cleaned = image.convert("RGBA")
+    reference_rgba = reference.convert("RGBA")
+    records = []
+    for item in cleanup_items:
+        rect = item["cleanup_rect"]
+        color = median_background_color(reference_rgba, rect)
+        draw = ImageDraw.Draw(cleaned)
+        x0, y0, x1, y1 = rect
+        draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=color)
+        records.append(
+            {
+                "box_id": box_id,
+                "text_id": item["text_id"],
+                "text": item["text"],
+                "method": "fill_median_bbox",
+                "ocr_bbox": item["ocr_bbox"],
+                "local_rect": item["local_rect"],
+                "cleanup_rect": rect,
+                "fill_color": "#{:02x}{:02x}{:02x}".format(color[0], color[1], color[2]),
+                "length_shrink_ratio": TEXT_CLEANUP_LENGTH_SHRINK_RATIO,
+                "height_shrink_ratio": TEXT_CLEANUP_HEIGHT_SHRINK_RATIO,
+            }
+        )
+    return cleaned, records
+
+
+def median_background_color(reference: Image.Image, rect: list[int]) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = rect
+    width, height = reference.size
+    pad = max(4, int(max(x1 - x0, y1 - y0) * 0.35))
+    sx0 = max(0, x0 - pad)
+    sy0 = max(0, y0 - pad)
+    sx1 = min(width, x1 + pad)
+    sy1 = min(height, y1 + pad)
+    pixels = reference.load()
+    samples: list[tuple[int, int, int]] = []
+    for y in range(sy0, sy1):
+        for x in range(sx0, sx1):
+            if x0 <= x < x1 and y0 <= y < y1:
+                continue
+            r, g, b, a = pixels[x, y]
+            if a > 16:
+                samples.append((r, g, b))
+    if not samples:
+        return (255, 255, 255, 255)
+    return (
+        int(sorted(pixel[0] for pixel in samples)[len(samples) // 2]),
+        int(sorted(pixel[1] for pixel in samples)[len(samples) // 2]),
+        int(sorted(pixel[2] for pixel in samples)[len(samples) // 2]),
+        255,
+    )
+
+
+def valid_xywh_values(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 4
+        and all(isinstance(item, int) for item in value)
+        and value[2] > 0
+        and value[3] > 0
+    )
 
 
 def repair_crop_nobg_boundaries(

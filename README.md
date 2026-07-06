@@ -216,12 +216,15 @@ hfe apply \
 - `outputs/example/work/diff.png`: 原图与渲染图的差异。
 - `outputs/example/work/quality_summary.txt`: 优先阅读的短质量摘要。
 - `outputs/example/work/quality_report.json`: 差异指标和质量检查结果。
+- `outputs/example/work/text_cleanup_report.json`: 如果 SAM crop 边界带入外部 OCR 文本，会记录自动填充清理的文字框。
 - `outputs/example/work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
 - `outputs/example/work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
 `hfe apply` 后由 agent/VLM 优先检查原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox；如果统一 overlay 明确显示 SAM3 bbox 错了，agent/VLM 可以在 `expert_response.json` 里用同名 `SAM_ICON_###` 写入修正 bbox，CLI 会记录 `original_sam3_bbox` 并继续锁定这个修正结果。只有非 SAM3 crop 需要调试时，才运行 `hfe asset-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。
 
 `hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json` 和 `quality_summary.txt`。
+
+对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后用周边 median 背景色填充。具体清理记录写入 `text_cleanup_report.json`。
 
 生成交付目录:
 
