@@ -110,12 +110,19 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 
 下面所有命令都建议在包含 `SKILL.md` 的仓库根目录执行。不要 `cd` 到 `outputs/*_work` 后再用相对路径试命令。
 
-如果已经配置模型 API，可以用 workflow-first 聚合命令:
+如果已经配置模型 API，可以用 workflow-first 聚合命令。推荐把密钥和模型写到仓库根目录 `.env`，这个文件已被 `.gitignore` 忽略:
 
 ```bash
-HFE_RECONSTRUCT_MODEL=gpt-5 \
-HFE_REVISION_MODEL=gpt-5 \
-OPENAI_API_KEY=... \
+OPENAI_BASE_URL=https://anyrouter.top
+OPENAI_API_KEY=sk-...
+HFE_RECONSTRUCT_MODEL=gpt-5.5
+HFE_REVISION_MODEL=gpt-5.5
+HFE_MODEL_REASONING_EFFORT=high
+```
+
+然后运行:
+
+```bash
 hfe run \
   --image /path/to/input.png \
   --run-dir outputs/example_work \

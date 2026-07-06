@@ -286,6 +286,91 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "model"):
                 run_runtime.call_openai({"model": "${HFE_RECONSTRUCT_MODEL}"}, request)
 
+    def test_dotenv_loads_api_url_key_model_and_reasoning_without_overriding_shell(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dotenv = root / ".env"
+            dotenv.write_text(
+                "\n".join(
+                    [
+                        "OPENAI_API_KEY=sk-dotenv",
+                        "OPENAI_BASE_URL=https://anyrouter.top",
+                        "HFE_RECONSTRUCT_MODEL=gpt-5.5",
+                        "HFE_REVISION_MODEL=gpt-5.5",
+                        "HFE_MODEL_REASONING_EFFORT=high",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            old_api_key = os.environ.get("OPENAI_API_KEY")
+            old_base_url = os.environ.get("OPENAI_BASE_URL")
+            old_model = os.environ.get("HFE_RECONSTRUCT_MODEL")
+            old_effort = os.environ.get("HFE_MODEL_REASONING_EFFORT")
+            try:
+                os.environ["OPENAI_API_KEY"] = "sk-shell"
+                for key in ["OPENAI_BASE_URL", "HFE_RECONSTRUCT_MODEL", "HFE_MODEL_REASONING_EFFORT"]:
+                    os.environ.pop(key, None)
+
+                loaded = run_runtime.load_dotenv(dotenv)
+
+                self.assertEqual(loaded["OPENAI_API_KEY"], "sk-dotenv")
+                self.assertEqual(os.environ["OPENAI_API_KEY"], "sk-shell")
+                self.assertEqual(os.environ["OPENAI_BASE_URL"], "https://anyrouter.top")
+                self.assertEqual(os.environ["HFE_RECONSTRUCT_MODEL"], "gpt-5.5")
+                self.assertEqual(os.environ["HFE_MODEL_REASONING_EFFORT"], "high")
+            finally:
+                restore_env("OPENAI_API_KEY", old_api_key)
+                restore_env("OPENAI_BASE_URL", old_base_url)
+                restore_env("HFE_RECONSTRUCT_MODEL", old_model)
+                restore_env("HFE_MODEL_REASONING_EFFORT", old_effort)
+
+    def test_openai_request_uses_configurable_base_url_and_reasoning_effort(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+
+            captured: dict[str, object] = {}
+
+            def fake_http(url: str, body: dict, headers: dict) -> dict:
+                captured["url"] = url
+                captured["body"] = body
+                captured["headers"] = headers
+                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+
+            response = run_runtime.call_openai(
+                {
+                    "model": "gpt-5.5",
+                    "api_base_url": "https://anyrouter.top",
+                    "model_reasoning_effort": "high",
+                },
+                request,
+                http_post_json=fake_http,
+                api_key="sk-test",
+            )
+
+            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
+            self.assertEqual(captured["url"], "https://anyrouter.top/v1/responses")
+            body = captured["body"]
+            self.assertIsInstance(body, dict)
+            self.assertEqual(body["model"], "gpt-5.5")
+            self.assertEqual(body["reasoning"], {"effort": "high"})
+            headers = captured["headers"]
+            self.assertIsInstance(headers, dict)
+            self.assertEqual(headers["Authorization"], "Bearer sk-test")
+
 
 class HostFixtureHooks:
     def __init__(self) -> None:
@@ -377,3 +462,10 @@ def minimal_expert_response(width: int, height: int) -> dict:
 
 def write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def restore_env(key: str, value: str | None) -> None:
+    if value is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = value

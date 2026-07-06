@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 import yaml
 
@@ -90,6 +90,7 @@ class DefaultHooks:
 
 
 def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> dict[str, Any]:
+    load_dotenv(PROJECT_ROOT / ".env")
     hooks = hooks or DefaultHooks()
     run_dir = options.run_dir.expanduser().resolve()
     out_dir = options.out_dir.expanduser().resolve() if options.out_dir is not None else None
@@ -321,11 +322,17 @@ def call_model_provider(config: dict[str, Any], stage: str, request_path: Path, 
     raise ValueError(f"Unsupported agent provider: {provider!r}")
 
 
-def call_openai(stage_config: dict[str, Any], request_path: Path) -> dict[str, Any]:
+def call_openai(
+    stage_config: dict[str, Any],
+    request_path: Path,
+    *,
+    http_post_json: Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]] | None = None,
+    api_key: str | None = None,
+) -> dict[str, Any]:
     model = str(stage_config.get("model") or "").strip()
     if not model or "${" in model:
         raise RuntimeError("OpenAI stage config must define model, for example ${HFE_RECONSTRUCT_MODEL}.")
-    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    api_key = (api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")).strip()
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required for agent provider 'openai'.")
     request = read_json(request_path)
@@ -342,21 +349,42 @@ def call_openai(stage_config: dict[str, Any], request_path: Path) -> dict[str, A
     image = request.get("artifacts", {}).get("original_image") if isinstance(request.get("artifacts"), dict) else None
     if isinstance(image, str) and Path(image).is_file():
         content.append({"type": "input_image", "image_url": image_data_url(Path(image))})
-    body = json.dumps({"model": model, "input": [{"role": "user", "content": content}]}, ensure_ascii=False).encode()
+    body: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}]}
+    reasoning_effort = str(stage_config.get("model_reasoning_effort") or os.environ.get("HFE_MODEL_REASONING_EFFORT") or "").strip()
+    if reasoning_effort and "${" not in reasoning_effort:
+        body["reasoning"] = {"effort": reasoning_effort}
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    url = responses_url(str(stage_config.get("api_base_url") or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com"))
+    payload = (http_post_json or post_json)(url, body, headers)
+    text = extract_response_text(payload)
+    return json.loads(text)
+
+
+def post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    data = json.dumps(body, ensure_ascii=False).encode()
     http_request = urllib.request.Request(
-        "https://api.openai.com/v1/responses",
-        data=body,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        url,
+        data=data,
+        headers=headers,
         method="POST",
     )
     try:
         with urllib.request.urlopen(http_request, timeout=180) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"OpenAI Responses API failed: HTTP {exc.code}: {detail}") from exc
-    text = extract_response_text(payload)
-    return json.loads(text)
+
+
+def responses_url(base_url: str) -> str:
+    base = base_url.strip().rstrip("/")
+    if not base:
+        base = "https://api.openai.com"
+    if base.endswith("/responses"):
+        return base
+    if base.endswith("/v1"):
+        return f"{base}/responses"
+    return f"{base}/v1/responses"
 
 
 def image_data_url(path: Path) -> str:
@@ -457,6 +485,7 @@ def summarize_candidates(run_dir: Path) -> Path:
 
 
 def load_agent_config(path: Path | None) -> dict[str, Any]:
+    load_dotenv(PROJECT_ROOT / ".env")
     if path is None:
         return {}
     raw = path.expanduser().read_text(encoding="utf-8")
@@ -471,6 +500,32 @@ def substitute_env(text: str) -> str:
     for key, value in os.environ.items():
         text = text.replace("${" + key + "}", value)
     return text
+
+
+def load_dotenv(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    loaded: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = strip_env_value(value.strip())
+        if not key:
+            continue
+        loaded[key] = value
+        os.environ.setdefault(key, value)
+    return loaded
+
+
+def strip_env_value(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        return value[1:-1]
+    if " #" in value:
+        return value.split(" #", 1)[0].rstrip()
+    return value
 
 
 def resolve_repo_path(value: Any) -> Path:
