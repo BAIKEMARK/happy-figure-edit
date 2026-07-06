@@ -514,6 +514,23 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
 
 
 def normalize_element_analysis_shape(value: Any, width: int, height: int) -> Any:
+    if isinstance(value, dict):
+        if value.get("schema") == "happyfigure.edit.element_analysis.v1" and isinstance(value.get("elements"), list):
+            if not isinstance(value.get("canvas"), dict):
+                value["canvas"] = {"width": width, "height": height}
+                value.setdefault("source", "model_response_normalized")
+                value.setdefault(
+                    "strategy_summary",
+                    "Model returned element_analysis without canvas; HFE filled the standard envelope.",
+                )
+                value.setdefault(
+                    "review",
+                    {
+                        "status": "normalized",
+                        "notable_adjustments": ["Filled missing element_analysis.canvas from evidence image dimensions."],
+                    },
+                )
+        return value
     if not isinstance(value, list):
         return value
     return {

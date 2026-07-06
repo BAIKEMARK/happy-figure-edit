@@ -291,6 +291,7 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "response_schema": stage_config.get("response_schema", "happyfigure.edit.expert_response.v1"),
         "prompt_path": rel(PROJECT_ROOT, prompt_path) if prompt_path.exists() else str(prompt_path),
         "prompt": prompt,
+        "runtime_contract": runtime_contract(stage),
         "run_dir": str(run_dir),
         "artifacts": artifacts,
         "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
@@ -299,6 +300,29 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, payload)
     return path
+
+
+def runtime_contract(stage: str) -> dict[str, Any]:
+    contract: dict[str, Any] = {
+        "schema": "happyfigure.edit.runtime_contract.v1",
+        "stage": stage,
+        "svg_asset_handling": (
+            "hfe apply inserts raster image references for crop/crop_nobg elements "
+            "that are present after deterministic asset merging."
+        ),
+    }
+    if stage == "reconstruct_draft":
+        contract.update(
+            {
+                "sam_icon_crops_auto_merged_by_apply": True,
+                "model_output_scope": (
+                    "Do not enumerate unchanged SAM_ICON candidates in element_analysis or SVG. "
+                    "hfe apply automatically merges sam3/sam_icon_crops.json as locked crop_nobg assets. "
+                    "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification."
+                ),
+            }
+        )
+    return contract
 
 
 def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
@@ -403,8 +427,13 @@ def call_openai(
     retry_backoff = float_setting(stage_config, "retry_backoff_seconds", "HFE_API_RETRY_BACKOFF_SECONDS", 2.0)
     timeout = float_setting(stage_config, "api_timeout_seconds", "HFE_API_TIMEOUT_SECONDS", 180.0)
     http_call = http_post_json or (lambda call_url, call_body, call_headers: post_json(call_url, call_body, call_headers, timeout=timeout))
+    def operation() -> dict[str, Any]:
+        payload = http_call(url, body, headers)
+        raise_for_provider_error(payload)
+        return payload
+
     payload = call_with_retries(
-        lambda: http_call(url, body, headers),
+        operation,
         max_retries=max_retries,
         retry_backoff_seconds=retry_backoff,
     )
@@ -451,6 +480,8 @@ def is_transient_api_error(exc: Exception) -> bool:
         "负载",
         "稍后重试",
         "get_channel_failed",
+        "upstream_error",
+        "524",
     ]
     return any(token in message for token in transient_tokens)
 
@@ -551,6 +582,7 @@ def image_data_url(path: Path) -> str:
 
 
 def extract_response_text(payload: dict[str, Any]) -> str:
+    raise_for_provider_error(payload)
     output_text = payload.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
         return output_text.strip()
@@ -561,6 +593,25 @@ def extract_response_text(payload: dict[str, Any]) -> str:
                 if isinstance(text, str) and text.strip():
                     return text.strip()
     raise RuntimeError("OpenAI response did not contain output JSON text.")
+
+
+def raise_for_provider_error(payload: dict[str, Any]) -> None:
+    error = payload.get("error")
+    if not error:
+        return
+    if isinstance(error, dict):
+        error_type = str(error.get("type") or "provider_error")
+        message = str(error.get("message") or error)
+    else:
+        error_type = "provider_error"
+        message = str(error)
+    message = compact_error_message(message)
+    raise RuntimeError(f"OpenAI Responses API provider error ({error_type}): {message}")
+
+
+def compact_error_message(message: str, *, limit: int = 600) -> str:
+    normalized = " ".join(message.split())
+    return normalized if len(normalized) <= limit else normalized[:limit] + "...(truncated)"
 
 
 def append_api_call(

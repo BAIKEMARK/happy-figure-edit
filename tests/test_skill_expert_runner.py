@@ -39,6 +39,29 @@ class SkillExpertRunnerTest(unittest.TestCase):
         self.assertEqual(wrapped["canvas"], {"width": 100, "height": 80})
         self.assertEqual(wrapped["elements"][0]["box_id"], "T001")
 
+    def test_normalize_element_analysis_fills_missing_canvas_on_object(self) -> None:
+        from happy_figure_edit import workflow
+
+        normalized = workflow.normalize_element_analysis_shape(
+            {
+                "schema": "happyfigure.edit.element_analysis.v1",
+                "elements": [
+                    {
+                        "box_id": "T001",
+                        "bbox": [0, 0, 10, 10],
+                        "kind": "text",
+                        "asset_strategy": "svg_self_draw",
+                    }
+                ],
+            },
+            100,
+            80,
+        )
+
+        self.assertEqual(normalized["canvas"], {"width": 100, "height": 80})
+        self.assertEqual(normalized["source"], "model_response_normalized")
+        self.assertEqual(normalized["review"]["status"], "normalized")
+
     def test_normalize_svg_canvas_root_sets_evidence_dimensions(self) -> None:
         from happy_figure_edit import workflow
 

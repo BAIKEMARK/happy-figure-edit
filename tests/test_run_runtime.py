@@ -122,6 +122,35 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIn("SAM_ICON_001", request_text)
             self.assertIn("TXT_001", request_text)
 
+    def test_agent_request_declares_sam_icons_are_auto_merged_by_apply(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=root / "delivery",
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=False,
+                    until=None,
+                ),
+                hooks=CandidateFixtureHooks(),
+            )
+
+            self.assertEqual(result["status"], "awaiting_model_response")
+            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            contract = request["runtime_contract"]
+            self.assertTrue(contract["sam_icon_crops_auto_merged_by_apply"])
+            self.assertIn("Do not enumerate unchanged SAM_ICON", contract["model_output_scope"])
+            self.assertIn("hfe apply inserts raster image references", contract["svg_asset_handling"])
+
     def test_default_project_paths_use_image_name_work_and_delivery(self) -> None:
         from happy_figure_edit import run_runtime
 
@@ -328,6 +357,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             "foreignObject",
         ]:
             self.assertIn(needle, reconstruct)
+        self.assertIn("Do not enumerate unchanged SAM_ICON", reconstruct)
+        self.assertIn("hfe apply automatically merges", reconstruct)
         self.assertIn("complete replacement", revision)
         self.assertIn("max_rounds: 2", config)
         self.assertIn("HFE_RECONSTRUCT_MODEL", config)
@@ -475,6 +506,77 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
             self.assertEqual(len(attempts), 3)
+
+    def test_openai_request_retries_transient_provider_error_payloads(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            attempts: list[int] = []
+
+            def flaky_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                if len(attempts) < 3:
+                    return {"error": {"type": "upstream_error", "message": "524: A timeout occurred"}}
+                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+
+            response = run_runtime.call_openai(
+                {
+                    "model": "gpt-5.5",
+                    "api_base_url": "https://anyrouter.top",
+                    "max_retries": 2,
+                    "retry_backoff_seconds": 0,
+                },
+                request,
+                http_post_json=flaky_http,
+                api_key="sk-test",
+            )
+
+            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
+            self.assertEqual(len(attempts), 3)
+
+    def test_openai_provider_error_payload_reports_root_cause(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+
+            def provider_error(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                return {"error": {"type": "upstream_error", "message": "524: A timeout occurred"}}
+
+            with self.assertRaisesRegex(RuntimeError, "upstream_error.*524"):
+                run_runtime.call_openai(
+                    {
+                        "model": "gpt-5.5",
+                        "api_base_url": "https://anyrouter.top",
+                        "max_retries": 0,
+                    },
+                    request,
+                    http_post_json=provider_error,
+                    api_key="sk-test",
+                )
 
     def test_openai_request_does_not_retry_non_transient_errors(self) -> None:
         from happy_figure_edit import run_runtime

@@ -18,10 +18,17 @@ Create one complete `expert_response.json` containing:
 1. `element_analysis`: structured elements with bboxes, strategies, and evidence ids.
 2. `svg`: a complete SVG matching the original canvas.
 
+Important runtime boundary:
+- hfe apply automatically merges unchanged candidates from `sam3/sam_icon_crops.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.
+- Do not enumerate unchanged SAM_ICON candidates in `element_analysis` or in the SVG.
+- Do not add `<image href="assets/SAM_ICON_###.png">` for unchanged SAM icons; hfe apply inserts those raster references.
+- Only mention a `SAM_ICON_###` id when you need to override a clearly wrong SAM bbox or classification. In that case keep it as `crop_nobg`, cite the same id in `source_candidate_ids`, and explain the correction.
+- Your main responsibility is to reconstruct the editable structure around those fixed assets: background, panels, arrows, connectors, labels, tables, grouping frames, and OCR-supported text.
+
 Use these strategies:
 - Use `svg_self_draw` for editable text, boxes, arrows, lines, panels, grouping frames, table lines, labels, and simple geometric diagrams.
 - Use `crop` or `crop_nobg` for icons, logos, pictograms, dense mini-illustrations, screenshots, photos, heatmaps, complex plots, and high-entropy local graphics.
-- SAM candidates are image assets by default. Do not redraw SAM icons as SVG unless the candidate is clearly not an icon and is actually a simple editable shape.
+- SAM candidates are image assets by default and are auto-merged by hfe apply. Do not redraw SAM icons as SVG unless the candidate is clearly not an icon and is actually a simple editable shape.
 - OCR candidates are evidence only. Do not blindly convert every OCR span into SVG text.
 - Text inside an icon/logo should normally stay inside the crop.
 - Text outside icons should usually become editable SVG text when it is a meaningful label, title, paragraph, legend, table cell, or annotation.
@@ -34,6 +41,7 @@ Hard SVG rules:
 - Do not use external URLs, absolute paths, `file://`, `data:`, base64, CSS `<style>`, filters, masks, clipPaths, `foreignObject`, symbols, or `<use>`.
 - Raster image hrefs must be exactly `assets/<box_id>.png`.
 - Every raster image element must correspond to an element using `crop` or `crop_nobg`.
+- Omit raster image elements for unchanged SAM_ICON assets; hfe apply inserts them after merging SAM candidates.
 - Text should be actual SVG `<text>` / `<tspan>` where reasonably editable.
 - Preserve visual meaning over pixel-perfect decoration.
 
@@ -56,4 +64,3 @@ If evidence is ambiguous:
 - Use crop for visually complex local regions.
 - Use SVG primitives for simple structural elements.
 - Record uncertainty in `confidence` and `reason`.
-
