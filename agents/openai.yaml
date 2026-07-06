@@ -8,12 +8,18 @@ stages:
     model: ${HFE_RECONSTRUCT_MODEL}
     api_base_url: ${OPENAI_BASE_URL}
     model_reasoning_effort: ${HFE_MODEL_REASONING_EFFORT}
+    api_timeout_seconds: ${HFE_API_TIMEOUT_SECONDS}
+    max_retries: ${HFE_API_MAX_RETRIES}
+    retry_backoff_seconds: ${HFE_API_RETRY_BACKOFF_SECONDS}
     prompt: prompts/reconstruct_draft.md
     response_schema: happyfigure.edit.expert_response.v1
   visual_revision:
     model: ${HFE_REVISION_MODEL}
     api_base_url: ${OPENAI_BASE_URL}
     model_reasoning_effort: ${HFE_MODEL_REASONING_EFFORT}
+    api_timeout_seconds: ${HFE_API_TIMEOUT_SECONDS}
+    max_retries: ${HFE_API_MAX_RETRIES}
+    retry_backoff_seconds: ${HFE_API_RETRY_BACKOFF_SECONDS}
     prompt: prompts/visual_revision.md
     response_schema: happyfigure.edit.expert_response.v1
     max_rounds: 2

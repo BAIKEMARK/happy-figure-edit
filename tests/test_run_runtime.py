@@ -406,6 +406,82 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIsInstance(headers, dict)
             self.assertEqual(headers["Authorization"], "Bearer sk-test")
 
+    def test_openai_request_retries_transient_model_capacity_errors(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            attempts: list[int] = []
+
+            def flaky_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                if len(attempts) < 3:
+                    raise RuntimeError("OpenAI Responses API failed: HTTP 500: model capacity reached")
+                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+
+            response = run_runtime.call_openai(
+                {
+                    "model": "gpt-5.5",
+                    "api_base_url": "https://anyrouter.top",
+                    "max_retries": 2,
+                    "retry_backoff_seconds": 0,
+                },
+                request,
+                http_post_json=flaky_http,
+                api_key="sk-test",
+            )
+
+            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
+            self.assertEqual(len(attempts), 3)
+
+    def test_openai_request_does_not_retry_non_transient_errors(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            attempts: list[int] = []
+
+            def bad_request_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                raise RuntimeError("OpenAI Responses API failed: HTTP 400: bad request")
+
+            with self.assertRaisesRegex(RuntimeError, "HTTP 400"):
+                run_runtime.call_openai(
+                    {
+                        "model": "gpt-5.5",
+                        "api_base_url": "https://anyrouter.top",
+                        "max_retries": 2,
+                        "retry_backoff_seconds": 0,
+                    },
+                    request,
+                    http_post_json=bad_request_http,
+                    api_key="sk-test",
+                )
+
+            self.assertEqual(len(attempts), 1)
+
 
 class HostFixtureHooks:
     def __init__(self) -> None:

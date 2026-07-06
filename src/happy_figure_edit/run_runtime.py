@@ -330,9 +330,13 @@ def call_model_provider(config: dict[str, Any], stage: str, request_path: Path, 
     stage_config = config.get("stages", {}).get(stage, {}) if isinstance(config.get("stages"), dict) else {}
     started = time.time()
     if provider == "openai":
-        response = call_openai(stage_config, request_path)
-        append_api_call(run_dir, stage, provider, stage_config, request_path, started, "ok")
-        return response
+        try:
+            response = call_openai(stage_config, request_path)
+            append_api_call(run_dir, stage, provider, stage_config, request_path, started, "ok")
+            return response
+        except Exception as exc:
+            append_api_call(run_dir, stage, provider, stage_config, request_path, started, "error", error=str(exc))
+            raise
     raise ValueError(f"Unsupported agent provider: {provider!r}")
 
 
@@ -369,12 +373,63 @@ def call_openai(
         body["reasoning"] = {"effort": reasoning_effort}
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     url = responses_url(str(stage_config.get("api_base_url") or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com"))
-    payload = (http_post_json or post_json)(url, body, headers)
+    max_retries = int_setting(stage_config, "max_retries", "HFE_API_MAX_RETRIES", 2)
+    retry_backoff = float_setting(stage_config, "retry_backoff_seconds", "HFE_API_RETRY_BACKOFF_SECONDS", 2.0)
+    timeout = float_setting(stage_config, "api_timeout_seconds", "HFE_API_TIMEOUT_SECONDS", 180.0)
+    http_call = http_post_json or (lambda call_url, call_body, call_headers: post_json(call_url, call_body, call_headers, timeout=timeout))
+    payload = call_with_retries(
+        lambda: http_call(url, body, headers),
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff,
+    )
     text = extract_response_text(payload)
     return json.loads(text)
 
 
-def post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+def call_with_retries(
+    operation: Callable[[], dict[str, Any]],
+    *,
+    max_retries: int,
+    retry_backoff_seconds: float,
+) -> dict[str, Any]:
+    attempt = 0
+    while True:
+        try:
+            return operation()
+        except Exception as exc:
+            if attempt >= max_retries or not is_transient_api_error(exc):
+                raise
+            delay = retry_backoff_seconds * (2**attempt)
+            if delay > 0:
+                time.sleep(delay)
+            attempt += 1
+
+
+def is_transient_api_error(exc: Exception) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 409, 425, 429, 500, 502, 503, 504}
+    message = str(exc).lower()
+    transient_tokens = [
+        "http 408",
+        "http 409",
+        "http 425",
+        "http 429",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+        "timed out",
+        "timeout",
+        "temporarily",
+        "capacity",
+        "负载",
+        "稍后重试",
+        "get_channel_failed",
+    ]
+    return any(token in message for token in transient_tokens)
+
+
+def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeout: float = 180.0) -> dict[str, Any]:
     data = json.dumps(body, ensure_ascii=False).encode()
     http_request = urllib.request.Request(
         url,
@@ -383,7 +438,7 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[s
         method="POST",
     )
     try:
-        with urllib.request.urlopen(http_request, timeout=180) as response:
+        with urllib.request.urlopen(http_request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
@@ -428,6 +483,7 @@ def append_api_call(
     request_path: Path,
     started: float,
     status: str,
+    error: str | None = None,
 ) -> None:
     record = {
         "schema": "happyfigure.edit.api_call.v1",
@@ -438,6 +494,8 @@ def append_api_call(
         "status": status,
         "elapsed_ms": round((time.time() - started) * 1000, 2),
     }
+    if error:
+        record["error"] = error
     with (run_dir / "api_calls.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -514,6 +572,30 @@ def substitute_env(text: str) -> str:
     for key, value in os.environ.items():
         text = text.replace("${" + key + "}", value)
     return text
+
+
+def int_setting(config: dict[str, Any], key: str, env_key: str, default: int) -> int:
+    value = config.get(key)
+    if value is None or (isinstance(value, str) and "${" in value):
+        value = os.environ.get(env_key)
+    if value in (None, ""):
+        return default
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def float_setting(config: dict[str, Any], key: str, env_key: str, default: float) -> float:
+    value = config.get(key)
+    if value is None or (isinstance(value, str) and "${" in value):
+        value = os.environ.get(env_key)
+    if value in (None, ""):
+        return default
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return default
 
 
 def load_dotenv(path: Path) -> dict[str, str]:
