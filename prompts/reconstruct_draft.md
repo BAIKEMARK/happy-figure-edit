@@ -6,7 +6,7 @@ Output JSON only. Do not output markdown, comments, prose, or code fences.
 The JSON must use schema `happyfigure.edit.expert_response.v1` and must be directly consumable by `hfe apply`.
 
 You are given:
-- the original image,
+- the visual input image, which may be the original image or a compressed/downsampled preview described by `visual_input`,
 - `evidence.json` with exact canvas size,
 - SAM icon/logo candidates from `sam3/sam_icon_crops.json`,
 - OCR text candidates from `ocr/text_spans.json`,
@@ -19,6 +19,9 @@ Create one complete `expert_response.json` containing:
 2. `svg`: a complete SVG matching the original canvas.
 
 Important runtime boundary:
+- `visual_input` may point to an optimized or downsampled preview image to keep API calls stable.
+- Even when the visible image is downsampled, every bbox, SVG coordinate, width, height, and viewBox must use the original image coordinate system from `evidence.json`.
+- If estimating a position from a preview, convert it back to original pixels using `visual_input.scale_x` and `visual_input.scale_y`.
 - hfe apply automatically merges unchanged candidates from `sam3/sam_icon_crops.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.
 - Do not enumerate unchanged SAM_ICON candidates in `element_analysis` or in the SVG.
 - Do not add `<image href="assets/SAM_ICON_###.png">` for unchanged SAM icons; hfe apply inserts those raster references.

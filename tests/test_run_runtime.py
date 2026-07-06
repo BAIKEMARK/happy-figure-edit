@@ -151,6 +151,95 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIn("Do not enumerate unchanged SAM_ICON", contract["model_output_scope"])
             self.assertIn("hfe apply inserts raster image references", contract["svg_asset_handling"])
 
+    def test_agent_request_uses_original_visual_input_when_image_is_small(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+
+            result = run_runtime.run_workflow(
+                run_runtime.RunOptions(
+                    image=image,
+                    run_dir=run_dir,
+                    out_dir=root / "delivery",
+                    agent_mode="host",
+                    agent_config=None,
+                    resume=False,
+                    until=None,
+                ),
+                hooks=HostFixtureHooks(),
+            )
+
+            self.assertEqual(result["status"], "awaiting_model_response")
+            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            visual = request["visual_input"]
+            self.assertEqual(visual["kind"], "original")
+            self.assertEqual(visual["original_size"], [80, 60])
+            self.assertEqual(visual["preview_size"], [80, 60])
+            self.assertEqual(visual["scale_x"], 1.0)
+            self.assertEqual(visual["scale_y"], 1.0)
+            self.assertFalse((run_dir / "agent_images").exists())
+
+    def test_model_visual_input_optimizes_same_size_before_resizing(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            image = root / "flat.png"
+            Image.new("RGB", (120, 80), "white").save(image, compress_level=0)
+            original_bytes = image.stat().st_size
+
+            visual = run_runtime.build_model_visual_input(
+                run_dir,
+                "reconstruct_draft",
+                image,
+                max_bytes=original_bytes - 1,
+                max_pixels=120 * 80 + 1,
+                max_long_edge=100,
+                min_long_edge=60,
+            )
+
+            self.assertEqual(visual["kind"], "optimized_original_size")
+            self.assertEqual(visual["original_size"], [120, 80])
+            self.assertEqual(visual["preview_size"], [120, 80])
+            preview = run_dir / visual["image"]
+            self.assertTrue(preview.is_file())
+            self.assertLess(preview.stat().st_size, original_bytes)
+
+    def test_model_visual_input_downsamples_when_pixel_count_is_too_high(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            image = root / "large.png"
+            Image.new("RGB", (200, 100), "white").save(image)
+
+            visual = run_runtime.build_model_visual_input(
+                run_dir,
+                "reconstruct_draft",
+                image,
+                max_bytes=10_000_000,
+                max_pixels=10_000,
+                max_long_edge=120,
+                min_long_edge=80,
+            )
+
+            self.assertEqual(visual["kind"], "downsampled_preview")
+            self.assertEqual(visual["original_size"], [200, 100])
+            self.assertEqual(visual["preview_size"], [120, 60])
+            self.assertEqual(visual["scale_x"], 0.6)
+            self.assertEqual(visual["scale_y"], 0.6)
+            preview = run_dir / visual["image"]
+            with Image.open(preview) as rendered:
+                self.assertEqual(rendered.size, (120, 60))
+
     def test_default_project_paths_use_image_name_work_and_delivery(self) -> None:
         from happy_figure_edit import run_runtime
 
@@ -355,6 +444,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             "SAM",
             "OCR",
             "foreignObject",
+            "visual_input",
+            "original image coordinate system",
         ]:
             self.assertIn(needle, reconstruct)
         self.assertIn("Do not enumerate unchanged SAM_ICON", reconstruct)
@@ -428,6 +519,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            preview = root / "preview.png"
+            Image.new("RGB", (20, 10), "black").save(preview)
             request = root / "request.json"
             write_json(
                 request,
@@ -436,6 +529,16 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
                     "stage": "reconstruct_draft",
                     "prompt": "Return JSON only.",
                     "artifacts": {},
+                    "run_dir": str(root),
+                    "visual_input": {
+                        "kind": "optimized_original_size",
+                        "image": "preview.png",
+                        "original_size": [20, 10],
+                        "preview_size": [20, 10],
+                        "scale_x": 1.0,
+                        "scale_y": 1.0,
+                        "coordinate_system_required": "original_image_pixels",
+                    },
                 },
             )
 
@@ -464,6 +567,9 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIsInstance(body, dict)
             self.assertEqual(body["model"], "gpt-5.5")
             self.assertEqual(body["reasoning"], {"effort": "high"})
+            message_content = body["input"][0]["content"]
+            self.assertEqual(message_content[1]["type"], "input_image")
+            self.assertIn("data:image/png;base64,", message_content[1]["image_url"])
             headers = captured["headers"]
             self.assertIsInstance(headers, dict)
             self.assertEqual(headers["Authorization"], "Bearer sk-test")
@@ -506,6 +612,45 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
             self.assertEqual(len(attempts), 3)
+
+    def test_openai_request_retries_empty_sse_stream_errors(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            attempts: list[int] = []
+
+            def flaky_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                if len(attempts) < 2:
+                    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+
+            response = run_runtime.call_openai(
+                {
+                    "model": "gpt-5.5",
+                    "api_base_url": "https://anyrouter.top",
+                    "max_retries": 1,
+                    "retry_backoff_seconds": 0,
+                },
+                request,
+                http_post_json=flaky_http,
+                api_key="sk-test",
+            )
+
+            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
+            self.assertEqual(len(attempts), 2)
 
     def test_openai_request_retries_transient_provider_error_payloads(self) -> None:
         from happy_figure_edit import run_runtime

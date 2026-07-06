@@ -11,6 +11,10 @@ stages:
     api_timeout_seconds: ${HFE_API_TIMEOUT_SECONDS}
     max_retries: ${HFE_API_MAX_RETRIES}
     retry_backoff_seconds: ${HFE_API_RETRY_BACKOFF_SECONDS}
+    agent_image_max_bytes: ${HFE_AGENT_IMAGE_MAX_BYTES}
+    agent_image_max_pixels: ${HFE_AGENT_IMAGE_MAX_PIXELS}
+    agent_image_max_long_edge: ${HFE_AGENT_IMAGE_MAX_LONG_EDGE}
+    agent_image_min_long_edge: ${HFE_AGENT_IMAGE_MIN_LONG_EDGE}
     prompt: prompts/reconstruct_draft.md
     response_schema: happyfigure.edit.expert_response.v1
   visual_revision:
@@ -20,6 +24,10 @@ stages:
     api_timeout_seconds: ${HFE_API_TIMEOUT_SECONDS}
     max_retries: ${HFE_API_MAX_RETRIES}
     retry_backoff_seconds: ${HFE_API_RETRY_BACKOFF_SECONDS}
+    agent_image_max_bytes: ${HFE_AGENT_IMAGE_MAX_BYTES}
+    agent_image_max_pixels: ${HFE_AGENT_IMAGE_MAX_PIXELS}
+    agent_image_max_long_edge: ${HFE_AGENT_IMAGE_MAX_LONG_EDGE}
+    agent_image_min_long_edge: ${HFE_AGENT_IMAGE_MIN_LONG_EDGE}
     prompt: prompts/visual_revision.md
     response_schema: happyfigure.edit.expert_response.v1
     max_rounds: 2

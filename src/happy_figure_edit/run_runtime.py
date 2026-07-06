@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from PIL import Image
 import yaml
 
 from . import workflow
@@ -18,6 +19,10 @@ from .segmentation import ocr_text, sam3
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_AGENT_IMAGE_MAX_BYTES = 2_500_000
+DEFAULT_AGENT_IMAGE_MAX_PIXELS = 2_200_000
+DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE = 1600
+DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE = 1200
 RUN_STAGES = [
     "prepare",
     "segment-icons",
@@ -284,6 +289,18 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
     prompt_path = resolve_repo_path(stage_config.get("prompt") or f"prompts/{stage}.md")
     prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
     artifacts = agent_artifacts(run_dir, stage)
+    visual_input = None
+    original_image = artifacts.get("original_image")
+    if isinstance(original_image, str) and Path(original_image).is_file():
+        visual_input = build_model_visual_input(
+            run_dir,
+            stage,
+            Path(original_image),
+            max_bytes=int_setting(stage_config, "agent_image_max_bytes", "HFE_AGENT_IMAGE_MAX_BYTES", DEFAULT_AGENT_IMAGE_MAX_BYTES),
+            max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
+            max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
+            min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
+        )
     payload = {
         "schema": "happyfigure.edit.agent_request.v1",
         "stage": stage,
@@ -294,12 +311,129 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "runtime_contract": runtime_contract(stage),
         "run_dir": str(run_dir),
         "artifacts": artifacts,
+        "visual_input": visual_input,
         "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
     }
     path = run_dir / "agent_requests" / f"{stage}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, payload)
     return path
+
+
+def build_model_visual_input(
+    run_dir: Path,
+    stage: str,
+    image_path: Path,
+    *,
+    max_bytes: int = DEFAULT_AGENT_IMAGE_MAX_BYTES,
+    max_pixels: int = DEFAULT_AGENT_IMAGE_MAX_PIXELS,
+    max_long_edge: int = DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE,
+    min_long_edge: int = DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE,
+) -> dict[str, Any]:
+    image_path = image_path.expanduser().resolve()
+    with Image.open(image_path) as image:
+        width, height = image.size
+        source = image.convert("RGBA" if image.mode == "RGBA" else "RGB")
+    original_bytes = image_path.stat().st_size
+    pixels = width * height
+    base = {
+        "schema": "happyfigure.edit.visual_input.v1",
+        "stage": stage,
+        "original_image": str(image_path),
+        "original_size": [width, height],
+        "original_file_size_bytes": original_bytes,
+        "coordinate_system_required": "original_image_pixels",
+        "thresholds": {
+            "max_bytes": max_bytes,
+            "max_pixels": max_pixels,
+            "max_long_edge": max_long_edge,
+            "min_long_edge": min_long_edge,
+        },
+    }
+    if original_bytes <= max_bytes and pixels <= max_pixels:
+        return {
+            **base,
+            "kind": "original",
+            "image": str(image_path),
+            "preview_size": [width, height],
+            "preview_file_size_bytes": original_bytes,
+            "scale_x": 1.0,
+            "scale_y": 1.0,
+        }
+
+    agent_images = run_dir / "agent_images"
+    agent_images.mkdir(parents=True, exist_ok=True)
+    preview_path = agent_images / f"{stage}.png"
+
+    if pixels <= max_pixels:
+        save_optimized_png(source, preview_path)
+        optimized_bytes = preview_path.stat().st_size
+        if optimized_bytes <= max_bytes:
+            return {
+                **base,
+                "kind": "optimized_original_size",
+                "image": rel(run_dir, preview_path),
+                "preview_size": [width, height],
+                "preview_file_size_bytes": optimized_bytes,
+                "scale_x": 1.0,
+                "scale_y": 1.0,
+            }
+
+    target_long_edge = model_preview_long_edge(width, height, max_pixels, max_long_edge, min_long_edge)
+    while True:
+        preview_size = scaled_size(width, height, target_long_edge)
+        preview = source.resize(preview_size, resampling_filter())
+        save_optimized_png(preview, preview_path)
+        preview_bytes = preview_path.stat().st_size
+        if preview_bytes <= max_bytes or target_long_edge <= min_long_edge:
+            break
+        next_edge = max(min_long_edge, int(target_long_edge * 0.875))
+        if next_edge == target_long_edge:
+            break
+        target_long_edge = next_edge
+
+    return {
+        **base,
+        "kind": "downsampled_preview",
+        "image": rel(run_dir, preview_path),
+        "preview_size": [preview_size[0], preview_size[1]],
+        "preview_file_size_bytes": preview_bytes,
+        "scale_x": round(preview_size[0] / width, 6),
+        "scale_y": round(preview_size[1] / height, 6),
+    }
+
+
+def model_preview_long_edge(
+    width: int,
+    height: int,
+    max_pixels: int,
+    max_long_edge: int,
+    min_long_edge: int,
+) -> int:
+    long_edge = max(width, height)
+    target = min(long_edge, max_long_edge)
+    pixels = width * height
+    if pixels > max_pixels > 0:
+        pixel_scale = (max_pixels / pixels) ** 0.5
+        target = min(target, max(1, int(long_edge * pixel_scale)))
+    return max(1, min(long_edge, max(min_long_edge, target)))
+
+
+def scaled_size(width: int, height: int, target_long_edge: int) -> tuple[int, int]:
+    long_edge = max(width, height)
+    if target_long_edge >= long_edge:
+        return width, height
+    scale = target_long_edge / long_edge
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def save_optimized_png(image: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path, format="PNG", optimize=True, compress_level=9)
+
+
+def resampling_filter() -> int:
+    return getattr(getattr(Image, "Resampling", Image), "LANCZOS")
 
 
 def runtime_contract(stage: str) -> dict[str, Any]:
@@ -409,9 +543,9 @@ def call_openai(
             ),
         }
     ]
-    image = request.get("artifacts", {}).get("original_image") if isinstance(request.get("artifacts"), dict) else None
-    if isinstance(image, str) and Path(image).is_file():
-        content.append({"type": "input_image", "image_url": image_data_url(Path(image))})
+    image = model_image_path(request)
+    if image is not None:
+        content.append({"type": "input_image", "image_url": image_data_url(image)})
     body: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}]}
     reasoning_effort = str(stage_config.get("model_reasoning_effort") or os.environ.get("HFE_MODEL_REASONING_EFFORT") or "").strip()
     if reasoning_effort and "${" not in reasoning_effort:
@@ -482,6 +616,7 @@ def is_transient_api_error(exc: Exception) -> bool:
         "get_channel_failed",
         "upstream_error",
         "524",
+        "stream did not contain a response payload",
     ]
     return any(token in message for token in transient_tokens)
 
@@ -579,6 +714,24 @@ def image_data_url(path: Path) -> str:
     suffix = path.suffix.lower()
     media = "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
     return f"data:{media};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+
+
+def model_image_path(request: dict[str, Any]) -> Path | None:
+    run_dir = Path(str(request.get("run_dir"))).expanduser() if request.get("run_dir") else None
+    visual_input = request.get("visual_input")
+    if isinstance(visual_input, dict) and isinstance(visual_input.get("image"), str):
+        path = Path(visual_input["image"]).expanduser()
+        if not path.is_absolute() and run_dir is not None:
+            path = run_dir / path
+        if path.is_file():
+            return path.resolve()
+    artifacts = request.get("artifacts")
+    image = artifacts.get("original_image") if isinstance(artifacts, dict) else None
+    if isinstance(image, str):
+        path = Path(image).expanduser()
+        if path.is_file():
+            return path.resolve()
+    return None
 
 
 def extract_response_text(payload: dict[str, Any]) -> str:
@@ -836,7 +989,7 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
         path = run_dir / rel_path
         if path.exists():
             entries.append({"path": rel_path, "kind": artifact_kind(path), "size_bytes": path.stat().st_size})
-    for folder in ["sam3", "ocr", "agent_requests", "agent_responses", "assets"]:
+    for folder in ["sam3", "ocr", "agent_images", "agent_requests", "agent_responses", "assets"]:
         base = run_dir / folder
         if not base.exists():
             continue
