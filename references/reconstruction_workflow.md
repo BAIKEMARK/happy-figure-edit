@@ -37,9 +37,10 @@ Run `hfe detect-arrows --run-dir outputs/<image-stem>_work` after OCR and before
 - `arrows/arrow_candidates.json` is a SAM3 + traditional image processing candidate layer using `ARR_###` ids. The default SAM3 prompt confidence threshold is `0.40`.
 - `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors; labels include the SAM3 score.
 - `arrows/clean_mask_overlay.png` shows all clean masks composited over the original image for mask-quality review.
-- Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` on `kind: "arrow"` / `asset_strategy: "svg_self_draw"` elements when useful.
-- `hfe apply` auto-merges high-quality `ARR_###` candidates into `element_analysis` and inserts SVG `<line>` / `<polyline>` geometry. The model should not hand-write complex paths for arrows that already have a good candidate.
-- Candidates that are not auto-merged are written to `quality_report.arrow_review`; they are review prompts, not hard failures.
+- Current baseline: `hfe apply` auto-merges ARR candidates into locked `kind: "arrow"` / `asset_strategy: "crop_nobg"` elements and inserts mask-backed transparent PNG assets. This is preferred because the real samples showed first-pass vectorization lost arrow length, trajectory, head shape, or stroke appearance.
+- The candidate `polyline`, marker, stroke, and width fields remain diagnostic/fallback evidence. They should not be treated as the default rendering path.
+- Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` only when the model needs to force, suppress, replace, or explain a specific candidate. A human may still choose explicit `svg_self_draw + ARR_###` as a vector fallback for a simple arrow, but that is not the mainline workflow.
+- Candidates that need review are written to `quality_report.arrow_review`; they are review prompts, not hard failures.
 
 ## Review Loop
 
@@ -64,9 +65,9 @@ Also inspect `ocr_text_review` in `quality_report.json` / `quality_summary.txt`:
 
 Also inspect `arrow_review` in `quality_report.json`:
 
-- missing `ARR_###` references are hard failures during `hfe apply`.
-- unreferenced high-confidence arrows may indicate a missed connector.
-- failed vectorization candidates should be checked visually; draw manually only when the candidate cannot be used.
+- missing explicit `ARR_###` references are hard failures during `hfe apply`.
+- uncovered arrow candidates may indicate a missed connector or an intentional false-positive suppression.
+- failed vectorization is not a mainline failure when the mask-backed asset is usable; draw manually only when the candidate mask cannot be used.
 
 Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes or links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
 

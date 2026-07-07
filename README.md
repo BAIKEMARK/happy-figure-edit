@@ -197,12 +197,12 @@ hfe detect-arrows --run-dir outputs/example/work --no-overlay
 
 这一步会生成:
 
-- `outputs/example/work/arrows/arrow_candidates.json`: `ARR_###` 箭头/线/连接线候选、bbox、polyline、marker、颜色和线宽估计。
+- `outputs/example/work/arrows/arrow_candidates.json`: `ARR_###` 箭头/线/连接线候选、bbox、mask 路径，以及诊断用 polyline/marker/颜色/线宽估计。
 - `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图，标签显示 `ARR_###` 和 SAM3 score。
 - `outputs/example/work/arrows/clean_mask_overlay.png`: 所有 clean mask 半透明叠加图，用于检查 mask 清理质量。
 - `outputs/example/work/arrows/masks/*.png` 和 `clean_masks/*.png`: SAM3 mask 和传统算法清理后的 mask。
 
-箭头候选是几何证据层。默认 SAM3 prompt 阈值是 `0.40`。`hfe apply` 会自动合并高质量 `ARR_###` 候选并插入 SVG `<line>` / `<polyline>`；agent/VLM 只需要处理漏检、误检、方向错误或语义需要调整的候选。只有候选缺失或明显错误时才手画箭头。
+箭头候选当前采用 mask-backed asset baseline。默认 SAM3 prompt 阈值是 `0.40`。`hfe apply` 会自动合并 `ARR_###` 候选为 locked `crop_nobg` 箭头资产，并插入 `assets/AUTO_ARR_###.png` 图像引用；这样优先保留原图里的箭头长度、轨迹、箭头头部和笔画质感。`polyline` / `marker` 字段只作为诊断和显式 fallback 证据，不是默认渲染路径。agent/VLM 只需要处理漏检、误检、候选取舍或语义说明；只有候选缺失或明显错误时才手画箭头。
 
 汇总 SAM/OCR/箭头候选:
 
@@ -250,7 +250,7 @@ hfe apply \
 
 `hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json` 和 `quality_summary.txt`。
 
-`hfe apply` 会校验 `ARR_###` 是否存在。高质量未引用候选会被自动合并为 locked arrow 元素并插入 SVG 线/折线和箭头 marker；显式合法引用也会插入候选 SVG。未自动合并的候选进入 `quality_report.arrow_review`，不直接失败。
+`hfe apply` 会校验 `ARR_###` 是否存在。默认情况下，箭头候选会被自动合并为 locked `crop_nobg` arrow 元素，并通过 SAM/clean mask 生成透明 PNG 资产后插入 SVG。显式 `svg_self_draw + ARR_###` 仍保留为兼容/调试 fallback，但不是推荐主线。未覆盖或需复核的候选进入 `quality_report.arrow_review`，不直接失败。
 
 对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后用周边 median 背景色填充。具体清理记录写入 `text_cleanup_report.json`。
 

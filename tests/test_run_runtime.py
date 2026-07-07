@@ -150,9 +150,9 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             contract = request["runtime_contract"]
             self.assertTrue(contract["sam_icon_crops_auto_merged_by_apply"])
-            self.assertTrue(contract["high_quality_arrow_candidates_auto_merged_by_apply"])
+            self.assertTrue(contract["arrow_candidates_auto_merged_as_masked_assets_by_apply"])
             self.assertIn("Do not enumerate unchanged SAM_ICON", contract["model_output_scope"])
-            self.assertIn("auto-merges high-quality ARR", contract["model_output_scope"])
+            self.assertIn("auto-merges ARR arrow candidates as locked mask-backed crop_nobg assets", contract["model_output_scope"])
             self.assertIn("hfe apply inserts raster image references", contract["svg_asset_handling"])
 
     def test_agent_request_uses_original_visual_input_when_image_is_small(self) -> None:
@@ -459,7 +459,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
         self.assertIn("Do not enumerate unchanged SAM_ICON", reconstruct)
         self.assertIn("ARR_", reconstruct)
         self.assertIn("arrow candidates", reconstruct)
-        self.assertIn("auto-merges high-quality `ARR_###`", reconstruct)
+        self.assertIn("mask-backed `crop_nobg`", reconstruct)
         self.assertIn("ARR_", revision)
         self.assertIn("hfe apply automatically merges", reconstruct)
         self.assertIn("complete replacement", revision)

@@ -131,7 +131,7 @@ def build_arrow_candidates_from_regions(
         "policy": {
             "prompts": DEFAULT_ARROW_PROMPTS.split(","),
             "confidence_threshold": DEFAULT_ARROW_CONFIDENCE_THRESHOLD,
-            "purpose": "Arrow geometry candidate layer; model selects or corrects ARR references.",
+            "purpose": "Arrow mask candidate layer; hfe apply preserves ARR candidates as mask-backed crop_nobg assets by default.",
         },
         "image": {"path": str(image_path)},
         "candidates": candidates,

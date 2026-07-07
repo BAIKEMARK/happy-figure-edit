@@ -103,7 +103,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-arrows --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, `arrows/clean_mask_overlay.png`, and mask artifacts. Default SAM3 prompt threshold is `0.40`. `hfe apply` auto-merges high-quality `ARR_###` candidates as SVG arrows; cite ARR ids when you need to force, correct, suppress, or replace a candidate instead of hand-drawing recoverable arrow paths.
+   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, `arrows/clean_mask_overlay.png`, and mask artifacts. Default SAM3 prompt threshold is `0.40`. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
 
 6. Summarize deterministic candidates:
 
@@ -119,7 +119,7 @@ The manual sequence below remains the debugging path and is also the contract th
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.
    - SVG image hrefs must use `assets/<box_id>.png`; `hfe apply` creates those files from element bboxes.
    - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
-   - Use `source_candidate_ids: ["ARR_###"]` when an arrow/connector uses `arrows/arrow_candidates.json`; `hfe apply` inserts the SVG line/polyline.
+   - Use `source_candidate_ids: ["ARR_###"]` only when an arrow/connector candidate needs explicit intervention. The default path is automatic masked `crop_nobg` asset insertion by `hfe apply`; vector line/polyline output is a fallback, not the baseline.
    - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 
 7. Apply and review:

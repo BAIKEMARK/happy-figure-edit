@@ -44,8 +44,8 @@ Revision rules:
 - Do not convert complex icons or logos into hand-drawn SVG.
 - If a crop includes external label text, split the label into SVG text and tighten the crop bbox.
 - If OCR text is inside an icon/logo, normally leave it inside the crop.
-- If an arrow/connector is missing or badly hand-drawn and a matching `ARR_###` candidate exists, revise the element to cite that `ARR_###` instead of writing a custom SVG path.
-- `hfe apply` auto-merges high-quality ARR candidates. Prefer fixing wrong/missing ARR references, direction, or missed candidates over rewriting complex arrow SVG by hand.
+- If an arrow/connector is missing or badly hand-drawn and a matching `ARR_###` candidate exists, prefer the baseline masked asset path: cite/suppress/replace the candidate rather than writing a custom SVG path.
+- `hfe apply` auto-merges ARR candidates as locked mask-backed `crop_nobg` arrow assets. Prefer fixing wrong/missing ARR coverage or obvious false positives over rewriting complex arrow SVG by hand. Vector `<line>` / `<polyline>` output is only a specific fallback for simple arrows when a human explicitly asks for it.
 
 Output requirements:
 - Output a complete replacement `expert_response.json`, not a patch.

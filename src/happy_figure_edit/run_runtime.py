@@ -463,11 +463,11 @@ def runtime_contract(stage: str) -> dict[str, Any]:
         contract.update(
             {
                 "sam_icon_crops_auto_merged_by_apply": True,
-                "high_quality_arrow_candidates_auto_merged_by_apply": True,
+                "arrow_candidates_auto_merged_as_masked_assets_by_apply": True,
                 "model_output_scope": (
                     "Do not enumerate unchanged SAM_ICON candidates in element_analysis or SVG. "
                     "hfe apply automatically merges sam3/sam_icon_crops.json as locked crop_nobg assets. "
-                    "hfe apply also auto-merges high-quality ARR arrow candidates as locked SVG arrow geometry. "
+                    "hfe apply also auto-merges ARR arrow candidates as locked mask-backed crop_nobg assets. "
                     "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification; "
                     "only mention an ARR id if you need to force, remove, or correct a candidate."
                 ),
@@ -880,7 +880,7 @@ def summarize_candidates(run_dir: Path) -> Path:
         "notes": [
             "OCR spans are evidence, not automatic SVG text.",
             "SAM icon candidates remain crop_nobg image assets by default.",
-            "Arrow candidates are geometry evidence; cite ARR_### instead of hand-drawing recoverable arrows.",
+            "Arrow candidates use a mask-backed crop_nobg baseline; vector geometry is diagnostic/fallback evidence.",
         ],
     }
     path = run_dir / "candidate_summary.json"
