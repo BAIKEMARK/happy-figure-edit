@@ -45,7 +45,7 @@ Revision rules:
 - If a crop includes external label text, split the label into SVG text and tighten the crop bbox.
 - If OCR text is inside an icon/logo, normally leave it inside the crop.
 - If an arrow/connector is missing or badly hand-drawn and a matching `ARR_###` candidate exists, revise the element to cite that `ARR_###` instead of writing a custom SVG path.
-- Prefer fixing ARR references, direction, or missed candidates over rewriting complex arrow SVG by hand.
+- `hfe apply` auto-merges high-quality ARR candidates. Prefer fixing wrong/missing ARR references, direction, or missed candidates over rewriting complex arrow SVG by hand.
 
 Output requirements:
 - Output a complete replacement `expert_response.json`, not a patch.

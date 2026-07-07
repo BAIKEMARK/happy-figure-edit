@@ -38,8 +38,8 @@ Run `hfe detect-arrows --run-dir outputs/<image-stem>_work` after OCR and before
 - `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors; labels include the SAM3 score.
 - `arrows/clean_mask_overlay.png` shows all clean masks composited over the original image for mask-quality review.
 - Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` on `kind: "arrow"` / `asset_strategy: "svg_self_draw"` elements when useful.
-- `hfe apply` validates cited `ARR_###` ids and inserts SVG `<line>` / `<polyline>` geometry from the candidate. The model should not hand-write complex paths for arrows that already have a good candidate.
-- Unreferenced high-confidence arrow candidates are written to `quality_report.arrow_review`; they are review prompts, not hard failures.
+- `hfe apply` auto-merges high-quality `ARR_###` candidates into `element_analysis` and inserts SVG `<line>` / `<polyline>` geometry. The model should not hand-write complex paths for arrows that already have a good candidate.
+- Candidates that are not auto-merged are written to `quality_report.arrow_review`; they are review prompts, not hard failures.
 
 ## Review Loop
 

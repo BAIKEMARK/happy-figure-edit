@@ -453,6 +453,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         raise ValueError("expert response must contain element_analysis object")
     response["element_analysis"] = analysis
     merge_sam3_icon_crops(out_dir, response, analysis)
+    merge_arrow_candidates(out_dir, response, analysis)
     validate_element_analysis(analysis, width, height)
     validate_ocr_text_references(out_dir, analysis)
     validate_arrow_candidate_references(out_dir, analysis)
@@ -681,6 +682,88 @@ def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
         if isinstance(box_id, str) and box_id:
             risks[box_id] = row
     return risks
+
+
+def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
+    candidates = read_arrow_candidates(out_dir)
+    if not candidates:
+        return 0
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        raise ValueError("element_analysis.elements must be a list before arrow candidate merge")
+    existing_source_ids = {
+        source_id
+        for element in elements
+        if isinstance(element, dict)
+        for source_ids in [element.get("source_candidate_ids")]
+        if isinstance(source_ids, list)
+        for source_id in source_ids
+        if isinstance(source_id, str)
+    }
+    existing_box_ids = {
+        element.get("box_id")
+        for element in elements
+        if isinstance(element, dict) and isinstance(element.get("box_id"), str)
+    }
+    merged = 0
+    for arrow_id, candidate in sorted(candidates.items()):
+        if arrow_id in existing_source_ids:
+            continue
+        if not should_auto_merge_arrow_candidate(candidate):
+            continue
+        box_id = auto_arrow_box_id(arrow_id, existing_box_ids)
+        elements.append(
+            {
+                "box_id": box_id,
+                "source_candidate_ids": [arrow_id],
+                "bbox": candidate.get("bbox"),
+                "kind": "arrow",
+                "asset_strategy": "svg_self_draw",
+                "confidence": "medium",
+                "source": "arrow_candidate",
+                "locked_by": "arrow_candidate",
+                "review_policy": "auto_merge_high_quality_arrow_candidate",
+                "reason": "High-quality deterministic arrow candidate; HFE will draw SVG geometry from ARR polyline.",
+                "evidence": [arrow_id],
+                "score": candidate.get("score"),
+                "candidate_confidence": candidate.get("confidence"),
+            }
+        )
+        existing_source_ids.add(arrow_id)
+        existing_box_ids.add(box_id)
+        merged += 1
+    if merged:
+        notes = response.setdefault("notes", [])
+        if isinstance(notes, list):
+            notes.append(f"Auto-merged {merged} high-quality arrow candidate(s) from arrows/arrow_candidates.json.")
+    return merged
+
+
+def should_auto_merge_arrow_candidate(candidate: dict[str, Any]) -> bool:
+    if candidate.get("vectorization_status") != "ok":
+        return False
+    if not valid_bbox_xywh(candidate.get("bbox")):
+        return False
+    polyline = candidate.get("polyline")
+    if not isinstance(polyline, list) or len(polyline) < 2:
+        return False
+    try:
+        score = float(candidate.get("score", 0.0) or 0.0)
+        confidence = float(candidate.get("confidence", 0.0) or 0.0)
+        stroke_width = float(candidate.get("stroke_width", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return score >= 0.70 and confidence >= 0.75 and 1.0 <= stroke_width <= 6.0
+
+
+def auto_arrow_box_id(arrow_id: str, existing_box_ids: set[Any]) -> str:
+    base = f"AUTO_{arrow_id}"
+    if base not in existing_box_ids:
+        return base
+    index = 2
+    while f"{base}_{index}" in existing_box_ids:
+        index += 1
+    return f"{base}_{index}"
 
 
 def validate_ocr_text_references(out_dir: Path, analysis: dict[str, Any]) -> None:
@@ -1256,7 +1339,7 @@ def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], b
         stroke = "#333333"
     stroke_width = candidate.get("stroke_width")
     try:
-        stroke_width_value = max(1.0, float(stroke_width))
+        stroke_width_value = min(6.0, max(1.0, float(stroke_width)))
     except (TypeError, ValueError):
         stroke_width_value = 2.0
     marker_attrs = []
@@ -1284,9 +1367,9 @@ def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], b
 def arrow_marker_defs() -> str:
     return (
         '<defs>'
-        '<marker id="hfe-arrowhead" markerWidth="10" markerHeight="10" refX="8" refY="5" '
-        'orient="auto-start-reverse" markerUnits="strokeWidth">'
-        '<path d="M 0 0 L 10 5 L 0 10 z" fill="#333333"/>'
+        '<marker id="hfe-arrowhead" markerWidth="12" markerHeight="12" refX="10" refY="6" '
+        'orient="auto-start-reverse" markerUnits="userSpaceOnUse">'
+        '<path d="M 0 1 L 12 6 L 0 11 z" fill="#333333"/>'
         '</marker>'
         '</defs>'
     )

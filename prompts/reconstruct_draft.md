@@ -28,6 +28,7 @@ Important runtime boundary:
 - Do not add `<image href="assets/SAM_ICON_###.png">` for unchanged SAM icons; hfe apply inserts those raster references.
 - Only mention a `SAM_ICON_###` id when you need to override a clearly wrong SAM bbox or classification. In that case keep it as `crop_nobg`, cite the same id in `source_candidate_ids`, and explain the correction.
 - Arrow candidates use `ARR_###` ids. For arrows, lines, and connectors that are covered by `arrows/arrow_candidates.json`, create a normal `kind: "arrow"` / `asset_strategy: "svg_self_draw"` element and cite the matching `ARR_###` in `source_candidate_ids`; do not hand-write a complex SVG path for that candidate. `hfe apply` will insert the `<line>` or `<polyline>` from the candidate geometry.
+- `hfe apply` auto-merges high-quality `ARR_###` candidates into `element_analysis` and SVG. You do not need to enumerate every correct high-quality ARR candidate. Mention an ARR id when you need to force a candidate that was not auto-merged, suppress/replace a wrong candidate, or correct direction/semantics.
 - Your main responsibility is to reconstruct the editable structure around those fixed assets: background, panels, arrows, connectors, labels, tables, grouping frames, and OCR-supported text.
 
 Use these strategies:
@@ -35,7 +36,7 @@ Use these strategies:
 - Use `crop` or `crop_nobg` for icons, logos, pictograms, dense mini-illustrations, screenshots, photos, heatmaps, complex plots, and high-entropy local graphics.
 - SAM candidates are image assets by default and are auto-merged by hfe apply. Do not redraw SAM icons as SVG unless the candidate is clearly not an icon and is actually a simple editable shape.
 - OCR candidates are evidence only. Do not blindly convert every OCR span into SVG text.
-- Arrow candidates are geometry evidence. Prefer citing `ARR_###` for recoverable arrows/connectors, and only draw an arrow manually when no candidate exists or the candidate is clearly wrong.
+- Arrow candidates are geometry evidence. Prefer citing `ARR_###` for recoverable arrows/connectors that need model intervention, and only draw an arrow manually when no candidate exists or the candidate is clearly wrong.
 - Use arrow candidates before attempting any hand-drawn connector geometry.
 - Text inside an icon/logo should normally stay inside the crop.
 - Text outside icons should usually become editable SVG text when it is a meaningful label, title, paragraph, legend, table cell, or annotation.

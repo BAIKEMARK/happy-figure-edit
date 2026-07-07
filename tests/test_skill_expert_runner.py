@@ -844,6 +844,204 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
             self.assertEqual(quality["arrow_review"]["unreferenced_high_confidence"], [])
 
+    def test_apply_response_auto_merges_high_quality_arrow_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (140, 90), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_arrow_candidates(
+                out_dir,
+                [
+                    {
+                        "arrow_id": "ARR_001",
+                        "bbox": [16, 36, 100, 12],
+                        "source_prompts": ["arrow"],
+                        "score": 0.88,
+                        "polyline": [[16, 42], [92, 42], [116, 42]],
+                        "marker_start": False,
+                        "marker_end": True,
+                        "stroke": "#333333",
+                        "stroke_width": 2.5,
+                        "path_type": "polyline",
+                        "vectorization_status": "ok",
+                        "confidence": 0.86,
+                    }
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 140, "height": 90},
+                            "strategy_summary": "Model omitted deterministic arrow candidates.",
+                            "elements": [
+                                {
+                                    "box_id": "BG001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [0, 0, 140, 90],
+                                    "kind": "panel",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="90" viewBox="0 0 140 90"><rect x="0" y="0" width="140" height="90" fill="white"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            svg = (out_dir / "output.svg").read_text(encoding="utf-8")
+            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
+            analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
+            arrow_elements = [row for row in analysis["elements"] if row.get("source_candidate_ids") == ["ARR_001"]]
+            self.assertEqual(len(arrow_elements), 1)
+            self.assertEqual(arrow_elements[0]["locked_by"], "arrow_candidate")
+            quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
+
+    def test_apply_response_does_not_auto_merge_low_quality_arrow_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (140, 90), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_arrow_candidates(
+                out_dir,
+                [
+                    {
+                        "arrow_id": "ARR_001",
+                        "bbox": [16, 36, 100, 12],
+                        "source_prompts": ["arrow"],
+                        "score": 0.41,
+                        "polyline": [[16, 42], [116, 42]],
+                        "marker_start": False,
+                        "marker_end": False,
+                        "stroke": "#333333",
+                        "stroke_width": 2.5,
+                        "path_type": "polyline",
+                        "vectorization_status": "ok",
+                        "confidence": 0.55,
+                    }
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 140, "height": 90},
+                            "strategy_summary": "Low confidence arrow remains review-only.",
+                            "elements": [
+                                {
+                                    "box_id": "BG001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [0, 0, 140, 90],
+                                    "kind": "panel",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="90" viewBox="0 0 140 90"><rect x="0" y="0" width="140" height="90" fill="white"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            svg = (out_dir / "output.svg").read_text(encoding="utf-8")
+            self.assertNotIn('data-arrow-candidate-id="ARR_001"', svg)
+
+    def test_apply_response_does_not_auto_merge_overly_thick_arrow_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (140, 90), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_arrow_candidates(
+                out_dir,
+                [
+                    {
+                        "arrow_id": "ARR_001",
+                        "bbox": [16, 36, 100, 12],
+                        "source_prompts": ["arrow"],
+                        "score": 0.88,
+                        "polyline": [[16, 42], [116, 42]],
+                        "marker_start": False,
+                        "marker_end": True,
+                        "stroke": "#333333",
+                        "stroke_width": 13.0,
+                        "path_type": "polyline",
+                        "vectorization_status": "ok",
+                        "confidence": 0.86,
+                    }
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 140, "height": 90},
+                            "strategy_summary": "Overly thick arrow candidate remains review-only.",
+                            "elements": [
+                                {
+                                    "box_id": "BG001",
+                                    "source_candidate_ids": [],
+                                    "bbox": [0, 0, 140, 90],
+                                    "kind": "panel",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="90" viewBox="0 0 140 90"><rect x="0" y="0" width="140" height="90" fill="white"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            svg = (out_dir / "output.svg").read_text(encoding="utf-8")
+            self.assertNotIn('data-arrow-candidate-id="ARR_001"', svg)
+
     def test_apply_response_reports_ocr_text_mismatch_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -103,7 +103,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-arrows --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, `arrows/clean_mask_overlay.png`, and mask artifacts. Default SAM3 prompt threshold is `0.40`. Treat `ARR_###` ids as geometry evidence for arrows/connectors; cite them instead of hand-drawing recoverable arrow paths.
+   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, `arrows/clean_mask_overlay.png`, and mask artifacts. Default SAM3 prompt threshold is `0.40`. `hfe apply` auto-merges high-quality `ARR_###` candidates as SVG arrows; cite ARR ids when you need to force, correct, suppress, or replace a candidate instead of hand-drawing recoverable arrow paths.
 
 6. Summarize deterministic candidates:
 

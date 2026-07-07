@@ -463,10 +463,13 @@ def runtime_contract(stage: str) -> dict[str, Any]:
         contract.update(
             {
                 "sam_icon_crops_auto_merged_by_apply": True,
+                "high_quality_arrow_candidates_auto_merged_by_apply": True,
                 "model_output_scope": (
                     "Do not enumerate unchanged SAM_ICON candidates in element_analysis or SVG. "
                     "hfe apply automatically merges sam3/sam_icon_crops.json as locked crop_nobg assets. "
-                    "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification."
+                    "hfe apply also auto-merges high-quality ARR arrow candidates as locked SVG arrow geometry. "
+                    "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification; "
+                    "only mention an ARR id if you need to force, remove, or correct a candidate."
                 ),
             }
         )

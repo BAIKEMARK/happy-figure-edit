@@ -202,7 +202,7 @@ hfe detect-arrows --run-dir outputs/example/work --no-overlay
 - `outputs/example/work/arrows/clean_mask_overlay.png`: 所有 clean mask 半透明叠加图，用于检查 mask 清理质量。
 - `outputs/example/work/arrows/masks/*.png` 和 `clean_masks/*.png`: SAM3 mask 和传统算法清理后的 mask。
 
-箭头候选是几何证据层。默认 SAM3 prompt 阈值是 `0.40`。agent/VLM 应优先在 arrow 元素里引用 `ARR_###`，让 `hfe apply` 自动插入 SVG `<line>` / `<polyline>`；只有候选缺失或明显错误时才手画箭头。
+箭头候选是几何证据层。默认 SAM3 prompt 阈值是 `0.40`。`hfe apply` 会自动合并高质量 `ARR_###` 候选并插入 SVG `<line>` / `<polyline>`；agent/VLM 只需要处理漏检、误检、方向错误或语义需要调整的候选。只有候选缺失或明显错误时才手画箭头。
 
 汇总 SAM/OCR/箭头候选:
 
@@ -250,7 +250,7 @@ hfe apply \
 
 `hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json` 和 `quality_summary.txt`。
 
-`hfe apply` 会校验 `ARR_###` 是否存在。合法引用会自动插入候选 SVG 线/折线和箭头 marker；未引用的高置信箭头候选进入 `quality_report.arrow_review`，不直接失败。
+`hfe apply` 会校验 `ARR_###` 是否存在。高质量未引用候选会被自动合并为 locked arrow 元素并插入 SVG 线/折线和箭头 marker；显式合法引用也会插入候选 SVG。未自动合并的候选进入 `quality_report.arrow_review`，不直接失败。
 
 对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后用周边 median 背景色填充。具体清理记录写入 `text_cleanup_report.json`。
 
