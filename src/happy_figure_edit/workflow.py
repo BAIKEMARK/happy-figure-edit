@@ -706,30 +706,33 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
         if isinstance(element, dict) and isinstance(element.get("box_id"), str)
     }
     existing_arrow_bboxes = existing_svg_arrow_bboxes(elements)
+    draw_plan: list[dict[str, Any]] = []
     merged = 0
     for arrow_id, candidate in sorted(candidates.items()):
         if arrow_id in existing_source_ids:
-            continue
-        if not should_auto_merge_arrow_candidate(candidate):
+            draw_plan.append(arrow_draw_plan_row(candidate, status="already_referenced"))
             continue
         bbox = candidate.get("bbox")
         if not valid_bbox_xywh(bbox):
+            draw_plan.append(arrow_draw_plan_row(candidate, status="skipped", reason="invalid_bbox"))
             continue
         if overlaps_existing_svg_arrow(bbox, existing_arrow_bboxes):
+            draw_plan.append(arrow_draw_plan_row(candidate, status="already_covered", reason="overlaps_existing_svg_arrow"))
             continue
         box_id = auto_arrow_box_id(arrow_id, existing_box_ids)
+        strategy = arrow_candidate_asset_strategy(candidate)
         elements.append(
             {
                 "box_id": box_id,
                 "source_candidate_ids": [arrow_id],
                 "bbox": bbox,
                 "kind": "arrow",
-                "asset_strategy": "svg_self_draw",
+                "asset_strategy": strategy,
                 "confidence": "medium",
                 "source": "arrow_candidate",
                 "locked_by": "arrow_candidate",
-                "review_policy": "auto_merge_high_quality_arrow_candidate",
-                "reason": "High-quality deterministic arrow candidate; HFE will draw SVG geometry from ARR polyline.",
+                "review_policy": "auto_merge_sam3_arrow_candidate",
+                "reason": arrow_candidate_merge_reason(candidate, strategy),
                 "evidence": [arrow_id],
                 "score": candidate.get("score"),
                 "candidate_confidence": candidate.get("confidence"),
@@ -737,13 +740,73 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
         )
         existing_source_ids.add(arrow_id)
         existing_box_ids.add(box_id)
-        existing_arrow_bboxes.append(bbox)
+        if strategy == "svg_self_draw":
+            existing_arrow_bboxes.append(bbox)
+        draw_plan.append(arrow_draw_plan_row(candidate, status="auto_merged", strategy=strategy, box_id=box_id))
         merged += 1
+    write_arrow_draw_plan(out_dir, draw_plan)
     if merged:
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
-            notes.append(f"Auto-merged {merged} high-quality arrow candidate(s) from arrows/arrow_candidates.json.")
+            notes.append(f"Auto-merged {merged} SAM3 arrow candidate(s) from arrows/arrow_candidates.json.")
     return merged
+
+
+def arrow_candidate_asset_strategy(candidate: dict[str, Any]) -> str:
+    return "svg_self_draw"
+
+
+def arrow_candidate_has_svg_geometry(candidate: dict[str, Any]) -> bool:
+    if candidate.get("vectorization_status") != "ok":
+        return False
+    polyline = candidate.get("polyline")
+    if not isinstance(polyline, list) or len(polyline) < 2:
+        return False
+    return all(isinstance(point, list) and len(point) == 2 for point in polyline)
+
+
+def arrow_candidate_merge_reason(candidate: dict[str, Any], strategy: str) -> str:
+    if arrow_candidate_has_svg_geometry(candidate):
+        return "SAM3 detected arrow/line/connector; HFE will draw editable SVG geometry from ARR polyline."
+    failure_reason = candidate.get("failure_reason") or candidate.get("vectorization_status") or "vectorization_unavailable"
+    return (
+        "SAM3 detected arrow/line/connector, but reliable SVG polyline extraction was unavailable; "
+        f"HFE keeps editable coverage with bbox-derived SVG fallback geometry ({failure_reason})."
+    )
+
+
+def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
+    path = out_dir / "arrows" / "arrow_draw_plan.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(
+        path,
+        {
+            "schema": "happyfigure.edit.arrow_draw_plan.v1",
+            "source": "arrows/arrow_candidates.json",
+            "policy": "draw_every_sam3_arrow_candidate; use extracted SVG geometry when available, otherwise bbox-derived SVG fallback",
+            "candidates": rows,
+        },
+    )
+    return path
+
+
+def arrow_draw_plan_row(
+    candidate: dict[str, Any],
+    *,
+    status: str,
+    strategy: str | None = None,
+    box_id: str | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    row = minimal_arrow_candidate_row(candidate)
+    row["status"] = status
+    if strategy is not None:
+        row["asset_strategy"] = strategy
+    if box_id is not None:
+        row["box_id"] = box_id
+    if reason is not None:
+        row["reason"] = reason
+    return row
 
 
 def existing_svg_arrow_bboxes(elements: list[Any]) -> list[list[int]]:
@@ -767,44 +830,6 @@ def overlaps_existing_svg_arrow(candidate_bbox: list[int], existing_bboxes: list
         or xywh_overlap_ratio(existing_bbox, candidate_bbox) >= 0.65
         for existing_bbox in existing_bboxes
     )
-
-
-def should_auto_merge_arrow_candidate(candidate: dict[str, Any]) -> bool:
-    if candidate.get("vectorization_status") != "ok":
-        return False
-    if not valid_bbox_xywh(candidate.get("bbox")):
-        return False
-    polyline = candidate.get("polyline")
-    if not isinstance(polyline, list) or len(polyline) < 2:
-        return False
-    try:
-        score = float(candidate.get("score", 0.0) or 0.0)
-        confidence = float(candidate.get("confidence", 0.0) or 0.0)
-        stroke_width = float(candidate.get("stroke_width", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        return False
-    return (
-        score >= 0.70
-        and confidence >= 0.75
-        and 1.0 <= stroke_width <= 10.0
-        and arrow_polyline_length(polyline) >= 18.0
-    )
-
-
-def arrow_polyline_length(polyline: list[Any]) -> float:
-    length = 0.0
-    previous: tuple[float, float] | None = None
-    for point in polyline:
-        if not isinstance(point, list) or len(point) != 2:
-            return 0.0
-        try:
-            current = (float(point[0]), float(point[1]))
-        except (TypeError, ValueError):
-            return 0.0
-        if previous is not None:
-            length += ((current[0] - previous[0]) ** 2 + (current[1] - previous[1]) ** 2) ** 0.5
-        previous = current
-    return length
 
 
 def auto_arrow_box_id(arrow_id: str, existing_box_ids: set[Any]) -> str:
@@ -1375,16 +1400,9 @@ def ensure_svg_arrow_candidate_refs(svg: str, out_dir: Path, analysis: dict[str,
 
 
 def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], box_id: str) -> str | None:
-    if candidate.get("vectorization_status") != "ok":
+    points = arrow_points_from_candidate(candidate)
+    if len(points) < 2:
         return None
-    polyline = candidate.get("polyline")
-    if not isinstance(polyline, list) or len(polyline) < 2:
-        return None
-    points: list[list[int]] = []
-    for point in polyline:
-        if not isinstance(point, list) or len(point) != 2:
-            return None
-        points.append([int(round(float(point[0]))), int(round(float(point[1])))])
     stroke = str(candidate.get("stroke") or "#333333")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", stroke):
         stroke = "#333333"
@@ -1396,7 +1414,7 @@ def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], b
     marker_attrs = []
     if candidate.get("marker_start"):
         marker_attrs.append('marker-start="url(#hfe-arrowhead)"')
-    if candidate.get("marker_end"):
+    if candidate.get("marker_end") or arrow_candidate_defaults_to_marker_end(candidate):
         marker_attrs.append('marker-end="url(#hfe-arrowhead)"')
     common = (
         f'stroke="{svg_attr(stroke)}" stroke-width="{stroke_width_value:.2f}" '
@@ -1415,12 +1433,44 @@ def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], b
     return f'<polyline points="{svg_attr(point_text)}" {common}{marker_text}/>'
 
 
+def arrow_points_from_candidate(candidate: dict[str, Any]) -> list[list[int]]:
+    polyline = candidate.get("polyline")
+    if isinstance(polyline, list) and len(polyline) >= 2:
+        points: list[list[int]] = []
+        for point in polyline:
+            if not isinstance(point, list) or len(point) != 2:
+                return []
+            try:
+                points.append([int(round(float(point[0]))), int(round(float(point[1])))])
+            except (TypeError, ValueError):
+                return []
+        return points
+    bbox = candidate.get("bbox")
+    if not valid_bbox_xywh(bbox):
+        return []
+    x, y, width, height = bbox
+    if width >= height:
+        inset = max(1, min(width // 5, 8))
+        cy = y + height // 2
+        return [[x + inset, cy], [x + width - inset, cy]]
+    inset = max(1, min(height // 5, 8))
+    cx = x + width // 2
+    return [[cx, y + inset], [cx, y + height - inset]]
+
+
+def arrow_candidate_defaults_to_marker_end(candidate: dict[str, Any]) -> bool:
+    prompts = candidate.get("source_prompts")
+    if isinstance(prompts, list):
+        return any(str(prompt).lower() == "arrow" for prompt in prompts)
+    return False
+
+
 def arrow_marker_defs() -> str:
     return (
         '<defs>'
-        '<marker id="hfe-arrowhead" markerWidth="12" markerHeight="12" refX="10" refY="6" '
+        '<marker id="hfe-arrowhead" markerWidth="18" markerHeight="18" refX="15" refY="9" '
         'orient="auto-start-reverse" markerUnits="userSpaceOnUse">'
-        '<path d="M 0 1 L 12 6 L 0 11 z" fill="#333333"/>'
+        '<path d="M 0 2 L 18 9 L 0 16 z" fill="#333333"/>'
         '</marker>'
         '</defs>'
     )
