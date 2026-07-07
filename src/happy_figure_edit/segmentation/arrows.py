@@ -205,7 +205,85 @@ def clean_arrow_mask(mask: np.ndarray, *, min_component_area: int = 16) -> np.nd
         area = int(stats[label, cv2.CC_STAT_AREA])
         if area >= min_component_area:
             cleaned[components == label] = True
-    return cleaned
+    return repair_collinear_mask_gaps(cleaned)
+
+
+def repair_collinear_mask_gaps(mask: np.ndarray) -> np.ndarray:
+    if not mask.any():
+        return mask
+    repaired = mask.copy()
+    ys, xs = np.where(mask)
+    width = int(xs.max() - xs.min() + 1)
+    height = int(ys.max() - ys.min() + 1)
+    if height >= width * 3:
+        return repair_axis_gaps(repaired, axis="vertical")
+    if width >= height * 3:
+        return repair_axis_gaps(repaired, axis="horizontal")
+    return repaired
+
+
+def repair_axis_gaps(mask: np.ndarray, *, axis: str) -> np.ndarray:
+    repaired = mask.copy()
+    if axis == "vertical":
+        occupancy = mask.sum(axis=1)
+        active = np.where(occupancy > 0)[0]
+        if len(active) < 2:
+            return repaired
+        start, end = int(active.min()), int(active.max())
+        band = dominant_axis_band(mask, axis="vertical")
+        if band is None:
+            return repaired
+        left, right = band
+        for row in range(start, end + 1):
+            if mask[row, left : right + 1].all():
+                continue
+            before = nearest_active_index(occupancy, row, -1, start)
+            after = nearest_active_index(occupancy, row, 1, end)
+            if before is None or after is None:
+                continue
+            repaired[row, left : right + 1] = True
+        return repaired
+
+    occupancy = mask.sum(axis=0)
+    active = np.where(occupancy > 0)[0]
+    if len(active) < 2:
+        return repaired
+    start, end = int(active.min()), int(active.max())
+    band = dominant_axis_band(mask, axis="horizontal")
+    if band is None:
+        return repaired
+    top, bottom = band
+    for col in range(start, end + 1):
+        if mask[top : bottom + 1, col].all():
+            continue
+        before = nearest_active_index(occupancy, col, -1, start)
+        after = nearest_active_index(occupancy, col, 1, end)
+        if before is None or after is None:
+            continue
+        repaired[top : bottom + 1, col] = True
+    return repaired
+
+
+def dominant_axis_band(mask: np.ndarray, *, axis: str) -> tuple[int, int] | None:
+    projection = mask.sum(axis=0 if axis == "vertical" else 1)
+    active = np.where(projection > 0)[0]
+    if len(active) == 0:
+        return None
+    peak = int(projection.max())
+    threshold = max(2, int(peak * 0.45))
+    strong = np.where(projection >= threshold)[0]
+    if len(strong) == 0:
+        strong = active
+    return int(strong.min()), int(strong.max())
+
+
+def nearest_active_index(occupancy: np.ndarray, index: int, step: int, limit: int) -> int | None:
+    current = index + step
+    while (current >= limit if step < 0 else current <= limit):
+        if occupancy[current] > 0:
+            return int(current)
+        current += step
+    return None
 
 
 def vectorize_arrow_mask(

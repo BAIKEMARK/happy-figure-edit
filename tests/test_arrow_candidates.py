@@ -53,6 +53,20 @@ class ArrowCandidateVectorizationTest(unittest.TestCase):
         self.assertFalse(cleaned[2:4, 2:4].any())
         self.assertTrue(cleaned[29:32, 10:100].any())
 
+    def test_clean_arrow_mask_repairs_collinear_vertical_gaps(self) -> None:
+        from happy_figure_edit.segmentation import arrows
+
+        mask = np.zeros((120, 80), dtype=bool)
+        mask[10:42, 38:42] = True
+        mask[56:95, 38:42] = True
+        mask[95:101, 38:48] = True
+
+        cleaned = arrows.clean_arrow_mask(mask, min_component_area=8)
+
+        self.assertTrue(cleaned[42:56, 38:42].all())
+        self.assertFalse(cleaned[:, :37].any())
+        self.assertFalse(cleaned[:, 49:].any())
+
     def test_unvectorizable_mask_keeps_failed_candidate_record(self) -> None:
         from happy_figure_edit.segmentation import arrows
 

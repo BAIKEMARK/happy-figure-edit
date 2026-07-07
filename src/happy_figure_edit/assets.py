@@ -35,6 +35,7 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
     assets_dir.mkdir(parents=True, exist_ok=True)
     generated: dict[str, Any] = {}
     text_spans = read_text_cleanup_spans(out_dir)
+    arrow_candidates = read_arrow_candidates(out_dir)
     text_cleanup_report: list[dict[str, Any]] = []
     needs_background_removal = any(
         isinstance(element, dict) and element.get("asset_strategy") == "crop_nobg" for element in elements
@@ -65,8 +66,12 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
             crop_bbox = [left, top, right - left, bottom - top]
             source_crop = original.crop((left, top, right, bottom)).convert("RGBA")
             cropped = source_crop
+            arrow_mask = arrow_mask_for_element(out_dir, element, arrow_candidates)
             if strategy == "crop_nobg":
-                cropped = rmbg.remove_background(cropped) if rmbg is not None else remove_background_lightweight(cropped)
+                if arrow_mask is not None:
+                    cropped = apply_arrow_mask_alpha(source_crop, arrow_mask, (left, top, right, bottom), original.size)
+                else:
+                    cropped = rmbg.remove_background(cropped) if rmbg is not None else remove_background_lightweight(cropped)
             cleanup_items = text_cleanup_items_for_element(str(box_id), crop_bbox, text_spans, cropped.size)
             if cleanup_items:
                 cropped, cleanup_records = apply_text_cleanup_fill(
@@ -87,7 +92,9 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
             }
             if strategy == "crop_nobg":
                 asset_record["background_removal"] = (
-                    rmbg.metadata() if rmbg is not None else lightweight_background_removal_metadata()
+                    {"method": "sam_arrow_mask_alpha", "mask_path": rel(out_dir, arrow_mask)}
+                    if arrow_mask is not None
+                    else rmbg.metadata() if rmbg is not None else lightweight_background_removal_metadata()
                 )
             if cleanup_items:
                 asset_record["text_cleanup"] = {
@@ -122,6 +129,110 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
         },
     )
     return manifest_path
+
+
+def read_arrow_candidates(out_dir: Path) -> dict[str, dict[str, Any]]:
+    path = out_dir / "arrows" / "arrow_candidates.json"
+    if not path.is_file():
+        return {}
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.arrow_candidates.v1":
+        return {}
+    rows = payload.get("candidates")
+    if not isinstance(rows, list):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        arrow_id = row.get("arrow_id")
+        if isinstance(arrow_id, str) and arrow_id:
+            result[arrow_id] = row
+    return result
+
+
+def arrow_mask_for_element(
+    out_dir: Path,
+    element: dict[str, Any],
+    arrow_candidates: dict[str, dict[str, Any]],
+) -> Path | None:
+    if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
+        return None
+    source_ids = element.get("source_candidate_ids")
+    if not isinstance(source_ids, list) or len(source_ids) != 1:
+        return None
+    source_id = source_ids[0]
+    if not isinstance(source_id, str) or not source_id.startswith("ARR_"):
+        return None
+    candidate = arrow_candidates.get(source_id)
+    if not candidate:
+        return None
+    for key in ("clean_mask_path", "mask_path"):
+        rel_path = candidate.get(key)
+        if isinstance(rel_path, str):
+            path = out_dir / rel_path
+            if path.is_file():
+                return path
+    return None
+
+
+def apply_arrow_mask_alpha(
+    source_crop: Image.Image,
+    mask_path: Path,
+    crop_box: tuple[int, int, int, int],
+    image_size: tuple[int, int],
+) -> Image.Image:
+    with Image.open(mask_path) as opened:
+        mask = opened.convert("L")
+    if mask.size != image_size:
+        mask = mask.resize(image_size)
+    left, top, right, bottom = crop_box
+    alpha = arrow_foreground_alpha(source_crop, mask.crop((left, top, right, bottom)))
+    crop = source_crop.copy()
+    crop.putalpha(alpha)
+    return crop
+
+
+def arrow_foreground_alpha(source_crop: Image.Image, mask_crop: Image.Image) -> Image.Image:
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(source_crop.convert("RGB"), dtype=np.uint8)
+    mask = np.asarray(mask_crop.convert("L"), dtype=np.uint8) > 0
+    if not mask.any():
+        return Image.new("L", source_crop.size, 0)
+
+    rgb_i = rgb.astype(np.int16)
+    luma = (0.299 * rgb_i[:, :, 0] + 0.587 * rgb_i[:, :, 1] + 0.114 * rgb_i[:, :, 2])
+    chroma = rgb_i.max(axis=2) - rgb_i.min(axis=2)
+    dark_foreground = luma < 135
+    gray_foreground = (luma < 225) & (chroma < 55)
+    foreground = mask & (dark_foreground | gray_foreground)
+    foreground = repair_arrow_alpha_inside_mask(foreground, mask)
+
+    binary = foreground.astype(np.uint8)
+    labels, components, stats, _ = cv2.connectedComponentsWithStats(binary, 8)
+    cleaned = np.zeros_like(binary)
+    for label in range(1, labels):
+        area = int(stats[label, cv2.CC_STAT_AREA])
+        width = int(stats[label, cv2.CC_STAT_WIDTH])
+        height = int(stats[label, cv2.CC_STAT_HEIGHT])
+        if area >= 8 and (width >= 8 or height >= 8 or area >= 20):
+            cleaned[components == label] = 255
+    return Image.fromarray(cleaned, mode="L")
+
+
+def repair_arrow_alpha_inside_mask(foreground: Any, mask: Any) -> Any:
+    import cv2
+    import numpy as np
+
+    binary = np.asarray(foreground, dtype=np.uint8)
+    mask_binary = np.asarray(mask, dtype=bool)
+    if not binary.any():
+        return foreground
+    kernel = np.ones((3, 3), dtype=np.uint8)
+    repaired = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=1).astype(bool)
+    return repaired & mask_binary
 
 
 def read_text_cleanup_spans(out_dir: Path) -> list[dict[str, Any]]:
@@ -376,6 +487,15 @@ def repair_crop_nobg_boundaries(
             bbox = element.get("bbox")
             if not box_id or not valid_image_bbox(bbox, (width, height)):
                 continue
+            if is_arrow_candidate_element(element):
+                skipped.append(
+                    {
+                        "box_id": box_id,
+                        "bbox": bbox,
+                        "reason": "arrow candidate assets preserve SAM mask bounds; generic crop_nobg repair must not expand arrow length or width.",
+                    }
+                )
+                continue
             if is_locked_sam3_icon(element):
                 skipped.append(
                     {
@@ -432,6 +552,15 @@ def repair_crop_nobg_boundaries(
     }
     write_json(report_path, report)
     return report_path
+
+
+def is_arrow_candidate_element(element: dict[str, Any]) -> bool:
+    source_ids = element.get("source_candidate_ids")
+    return (
+        str(element.get("kind") or "").lower() in {"arrow", "line", "connector"}
+        and isinstance(source_ids, list)
+        and any(isinstance(source_id, str) and source_id.startswith("ARR_") for source_id in source_ids)
+    )
 
 
 def is_locked_sam3_icon(element: dict[str, Any]) -> bool:

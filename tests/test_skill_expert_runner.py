@@ -906,16 +906,15 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
-            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
-            self.assertIn('markerWidth="18"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
             analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
             arrow_elements = [row for row in analysis["elements"] if row.get("source_candidate_ids") == ["ARR_001"]]
             self.assertEqual(len(arrow_elements), 1)
             self.assertEqual(arrow_elements[0]["locked_by"], "arrow_candidate")
-            self.assertEqual(arrow_elements[0]["asset_strategy"], "svg_self_draw")
+            self.assertEqual(arrow_elements[0]["asset_strategy"], "crop_nobg")
             draw_plan = json.loads((out_dir / "arrows" / "arrow_draw_plan.json").read_text(encoding="utf-8"))
             self.assertEqual(draw_plan["candidates"][0]["status"], "auto_merged")
-            self.assertEqual(draw_plan["candidates"][0]["asset_strategy"], "svg_self_draw")
+            self.assertEqual(draw_plan["candidates"][0]["asset_strategy"], "crop_nobg")
             quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
             self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
 
@@ -981,11 +980,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
-            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
             analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
             arrow_elements = [row for row in analysis["elements"] if row.get("source_candidate_ids") == ["ARR_001"]]
             self.assertEqual(len(arrow_elements), 1)
-            self.assertEqual(arrow_elements[0]["asset_strategy"], "svg_self_draw")
+            self.assertEqual(arrow_elements[0]["asset_strategy"], "crop_nobg")
 
     def test_apply_response_auto_merges_overly_thick_arrow_candidate_with_clamped_svg_width(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1049,21 +1048,27 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
-            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
-            self.assertIn('stroke-width="6.00"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
 
-    def test_apply_response_falls_back_to_bbox_svg_for_failed_arrow_vectorization(self) -> None:
+    def test_apply_response_uses_masked_crop_asset_for_arrow_candidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image_path = root / "input.png"
             image = Image.new("RGB", (140, 90), "white")
             draw = ImageDraw.Draw(image)
+            draw.rectangle((16, 36, 120, 50), fill="#dfeaf7")
             draw.line((16, 42, 116, 42), fill="#333333", width=3)
             draw.polygon([(116, 42), (106, 36), (106, 48)], fill="#333333")
             image.save(image_path)
             out_dir = root / "run"
             subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
             self.write_empty_sam3_icon_crops(out_dir)
+            mask_dir = out_dir / "arrows" / "masks"
+            mask_dir.mkdir(parents=True, exist_ok=True)
+            mask = Image.new("L", (140, 90), 0)
+            mask_draw = ImageDraw.Draw(mask)
+            mask_draw.rectangle((16, 36, 120, 50), fill=255)
+            mask.save(mask_dir / "ARR_001.png")
             self.write_arrow_candidates(
                 out_dir,
                 [
@@ -1081,6 +1086,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                         "vectorization_status": "failed",
                         "failure_reason": "mask_too_small",
                         "confidence": 0.2,
+                        "mask_path": "arrows/masks/ARR_001.png",
                     }
                 ],
             )
@@ -1119,14 +1125,21 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
-            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
-            self.assertIn('marker-end="url(#hfe-arrowhead)"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
+            self.assertTrue((out_dir / "assets" / "AUTO_ARR_001.png").is_file())
             analysis = json.loads((out_dir / "element_analysis.json").read_text(encoding="utf-8"))
             arrow_elements = [row for row in analysis["elements"] if row.get("source_candidate_ids") == ["ARR_001"]]
             self.assertEqual(len(arrow_elements), 1)
-            self.assertEqual(arrow_elements[0]["asset_strategy"], "svg_self_draw")
+            self.assertEqual(arrow_elements[0]["asset_strategy"], "crop_nobg")
+            self.assertEqual(arrow_elements[0]["bbox"], [16, 36, 104, 14])
+            with Image.open(out_dir / "assets" / "AUTO_ARR_001.png") as asset:
+                self.assertEqual(asset.mode, "RGBA")
+                self.assertGreater(asset.getchannel("A").getbbox()[2], 90)
+                self.assertEqual(asset.getpixel((2, 2))[3], 0)
             draw_plan = json.loads((out_dir / "arrows" / "arrow_draw_plan.json").read_text(encoding="utf-8"))
-            self.assertEqual(draw_plan["candidates"][0]["asset_strategy"], "svg_self_draw")
+            self.assertEqual(draw_plan["candidates"][0]["asset_strategy"], "crop_nobg")
+            generated = json.loads((out_dir / "generated_assets.json").read_text(encoding="utf-8"))
+            self.assertNotIn("repair", generated["assets"]["AUTO_ARR_001"])
 
     def test_apply_response_auto_merges_moderately_thick_arrow_candidate_with_clamped_svg_width(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1190,8 +1203,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
-            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
-            self.assertIn('stroke-width="6.00"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
 
     def test_apply_response_does_not_auto_merge_arrow_candidate_over_existing_arrow_element(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

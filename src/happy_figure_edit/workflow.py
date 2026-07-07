@@ -753,7 +753,7 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
 
 
 def arrow_candidate_asset_strategy(candidate: dict[str, Any]) -> str:
-    return "svg_self_draw"
+    return "crop_nobg"
 
 
 def arrow_candidate_has_svg_geometry(candidate: dict[str, Any]) -> bool:
@@ -766,13 +766,7 @@ def arrow_candidate_has_svg_geometry(candidate: dict[str, Any]) -> bool:
 
 
 def arrow_candidate_merge_reason(candidate: dict[str, Any], strategy: str) -> str:
-    if arrow_candidate_has_svg_geometry(candidate):
-        return "SAM3 detected arrow/line/connector; HFE will draw editable SVG geometry from ARR polyline."
-    failure_reason = candidate.get("failure_reason") or candidate.get("vectorization_status") or "vectorization_unavailable"
-    return (
-        "SAM3 detected arrow/line/connector, but reliable SVG polyline extraction was unavailable; "
-        f"HFE keeps editable coverage with bbox-derived SVG fallback geometry ({failure_reason})."
-    )
+    return "SAM3 detected arrow/line/connector; HFE preserves the original arrow trajectory as a masked crop asset."
 
 
 def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
@@ -783,7 +777,7 @@ def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
         {
             "schema": "happyfigure.edit.arrow_draw_plan.v1",
             "source": "arrows/arrow_candidates.json",
-            "policy": "draw_every_sam3_arrow_candidate; use extracted SVG geometry when available, otherwise bbox-derived SVG fallback",
+            "policy": "draw_every_sam3_arrow_candidate; preserve original arrow trajectory with SAM-mask-backed crop_nobg assets",
             "candidates": rows,
         },
     )
