@@ -118,9 +118,11 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             embedded = request["embedded_artifacts"]
             self.assertEqual(embedded["sam_icon_crops"]["elements"][0]["box_id"], "SAM_ICON_001")
             self.assertEqual(embedded["ocr_text_spans"]["spans"][0]["text_id"], "TXT_001")
+            self.assertEqual(embedded["arrow_candidates"]["candidates"][0]["arrow_id"], "ARR_001")
             request_text = json.dumps(request, ensure_ascii=False)
             self.assertIn("SAM_ICON_001", request_text)
             self.assertIn("TXT_001", request_text)
+            self.assertIn("ARR_001", request_text)
 
     def test_agent_request_declares_sam_icons_are_auto_merged_by_apply(self) -> None:
         from happy_figure_edit import run_runtime
@@ -310,7 +312,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertTrue((run_dir / "expert_response.json").is_file())
             self.assertTrue((run_dir / "output.svg").is_file())
             self.assertTrue((out_dir / "output.pptx").is_file())
-            self.assertEqual(hooks.calls, ["prepare", "segment-icons", "detect-text", "apply", "package"])
+            self.assertEqual(hooks.calls, ["prepare", "segment-icons", "detect-text", "detect-arrows", "apply", "package"])
             self.assertFalse((run_dir / "api_calls.jsonl").exists())
             index = json.loads((run_dir / "artifacts_index.json").read_text(encoding="utf-8"))
             refs = {artifact["path"] for artifact in index["artifacts"]}
@@ -343,6 +345,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertEqual(result["status"], "stopped")
             self.assertEqual(result["until"], "summarize-candidates")
             self.assertTrue((run_dir / "candidate_summary.json").is_file())
+            summary = json.loads((run_dir / "candidate_summary.json").read_text(encoding="utf-8"))
+            self.assertIn("arrow_candidates", summary)
             self.assertFalse((run_dir / "agent_requests").exists())
 
     def test_host_visual_revision_awaits_response_before_package(self) -> None:
@@ -358,6 +362,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             hooks.prepare(image, run_dir)
             hooks.segment_icons(run_dir)
             hooks.detect_text(run_dir)
+            hooks.detect_arrows(run_dir)
             write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
             hooks.calls.clear()
 
@@ -393,6 +398,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             hooks.prepare(image, run_dir)
             hooks.segment_icons(run_dir)
             hooks.detect_text(run_dir)
+            hooks.detect_arrows(run_dir)
             write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
             response_dir = run_dir / "agent_responses"
             response_dir.mkdir(parents=True)
@@ -449,6 +455,9 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
         ]:
             self.assertIn(needle, reconstruct)
         self.assertIn("Do not enumerate unchanged SAM_ICON", reconstruct)
+        self.assertIn("ARR_", reconstruct)
+        self.assertIn("arrow candidates", reconstruct)
+        self.assertIn("ARR_", revision)
         self.assertIn("hfe apply automatically merges", reconstruct)
         self.assertIn("complete replacement", revision)
         self.assertIn("max_rounds: 2", config)
@@ -864,6 +873,15 @@ class HostFixtureHooks:
             {"schema": "happyfigure.edit.ocr_text_spans.v1", "spans": []},
         )
 
+    def detect_arrows(self, run_dir: Path) -> None:
+        self.calls.append("detect-arrows")
+        arrow_dir = run_dir / "arrows"
+        arrow_dir.mkdir(exist_ok=True)
+        write_json(
+            arrow_dir / "arrow_candidates.json",
+            {"schema": "happyfigure.edit.arrow_candidates.v1", "candidates": []},
+        )
+
     def apply(self, run_dir: Path, response: Path) -> None:
         self.calls.append("apply")
         payload = json.loads(response.read_text(encoding="utf-8"))
@@ -926,6 +944,33 @@ class CandidateFixtureHooks(HostFixtureHooks):
                         "score": 0.95,
                         "role_hint": "primary_text_candidate",
                         "suppress_from_label_review": False,
+                    }
+                ],
+            },
+        )
+
+    def detect_arrows(self, run_dir: Path) -> None:
+        self.calls.append("detect-arrows")
+        arrow_dir = run_dir / "arrows"
+        arrow_dir.mkdir(exist_ok=True)
+        write_json(
+            arrow_dir / "arrow_candidates.json",
+            {
+                "schema": "happyfigure.edit.arrow_candidates.v1",
+                "candidates": [
+                    {
+                        "arrow_id": "ARR_001",
+                        "bbox": [8, 18, 107, 25],
+                        "source_prompts": ["arrow"],
+                        "score": 0.9,
+                        "polyline": [[12, 30], [96, 30], [112, 30]],
+                        "marker_start": False,
+                        "marker_end": True,
+                        "stroke": "#333333",
+                        "stroke_width": 3.0,
+                        "path_type": "polyline",
+                        "vectorization_status": "ok",
+                        "confidence": 0.85,
                     }
                 ],
             },

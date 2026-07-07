@@ -9,7 +9,7 @@ Use this reference after `hfe prepare` and before writing `expert_response.json`
 - Do not use the initial baseline `element_overlay.png` for decomposition when it only shows the full-canvas fallback box.
 - Use the original image for visual decomposition; use CLI artifacts for validation and review.
 
-## SAM3 and OCR Hints
+## SAM3, OCR, And Arrow Hints
 
 Run `hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon` before `hfe apply`.
 
@@ -32,6 +32,14 @@ Run `hfe detect-text --run-dir outputs/<image-stem>_work` after SAM3 and before 
 - `icon_boundary_text_conflict` means OCR text crosses an icon bbox boundary and should be checked in `element_overlay.png` / `quality_summary.txt`. During `hfe apply`, matching `SAM_ICON_###` assets are conservatively cleaned by filling the boundary text box with nearby median background color. The cleanup box keeps the crop-edge side fixed and shrinks inward by 8% along text length and 10% along text height. The audit is written to `text_cleanup_report.json`.
 - `tiny_numeric_candidate` is a lightweight suppress rule for short, small numeric OCR spans. It avoids noisy axis/tick prompts without adding chart structure detection. If the number is semantically important, cite the `TXT_###` manually.
 
+Run `hfe detect-arrows --run-dir outputs/<image-stem>_work` after OCR and before `hfe summarize-candidates`.
+
+- `arrows/arrow_candidates.json` is a SAM3 + traditional image processing candidate layer using `ARR_###` ids.
+- `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors.
+- Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` on `kind: "arrow"` / `asset_strategy: "svg_self_draw"` elements when useful.
+- `hfe apply` validates cited `ARR_###` ids and inserts SVG `<line>` / `<polyline>` geometry from the candidate. The model should not hand-write complex paths for arrows that already have a good candidate.
+- Unreferenced high-confidence arrow candidates are written to `quality_report.arrow_review`; they are review prompts, not hard failures.
+
 ## Review Loop
 
 After every `hfe apply`, review:
@@ -52,6 +60,12 @@ Also inspect `ocr_text_review` in `quality_report.json` / `quality_summary.txt`:
 - OCR text mismatches are warnings only; OCR may be wrong.
 - suppressed OCR spans are not included in normal unreferenced-text prompts.
 - OCR text mostly covered by `crop` / `crop_nobg` should usually be split into SVG text unless it is `inside_icon_or_logo`.
+
+Also inspect `arrow_review` in `quality_report.json`:
+
+- missing `ARR_###` references are hard failures during `hfe apply`.
+- unreferenced high-confidence arrows may indicate a missed connector.
+- failed vectorization candidates should be checked visually; draw manually only when the candidate cannot be used.
 
 Iterate first on incomplete crops, over-large crops that include neighboring text, missing card backgrounds, wrong graph shapes or links, missing characters, and unmodeled elements. Treat tiny text/icon offsets as acceptable only when readability or meaning does not change.
 

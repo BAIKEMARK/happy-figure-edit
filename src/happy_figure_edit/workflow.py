@@ -455,6 +455,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     merge_sam3_icon_crops(out_dir, response, analysis)
     validate_element_analysis(analysis, width, height)
     validate_ocr_text_references(out_dir, analysis)
+    validate_arrow_candidate_references(out_dir, analysis)
     validate_asset_strategy_policy(response, analysis)
     svg = response.get("svg")
     if not isinstance(svg, str) or not svg.strip():
@@ -463,6 +464,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
     response["svg"] = svg
     generated_assets_path = materialize_element_assets(out_dir, analysis)
     svg, inserted_asset_refs = ensure_svg_crop_asset_refs(svg, out_dir, analysis)
+    svg, inserted_arrow_refs = ensure_svg_arrow_candidate_refs(svg, out_dir, analysis)
     if inserted_asset_refs:
         response["svg"] = svg
         notes = response.setdefault("notes", [])
@@ -470,6 +472,11 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
             notes.append(
                 f"Auto-inserted {len(inserted_asset_refs)} missing crop asset image reference(s)."
             )
+    if inserted_arrow_refs:
+        response["svg"] = svg
+        notes = response.setdefault("notes", [])
+        if isinstance(notes, list):
+            notes.append(f"Auto-inserted {len(inserted_arrow_refs)} arrow candidate SVG element(s).")
     validate_svg(svg, out_dir, width, height)
 
     analysis_path = out_dir / "element_analysis.json"
@@ -692,6 +699,43 @@ def validate_ocr_text_references(out_dir: Path, analysis: dict[str, Any]) -> Non
         raise ValueError(f"Unknown OCR text candidate reference(s): {', '.join(missing)}")
 
 
+def validate_arrow_candidate_references(out_dir: Path, analysis: dict[str, Any]) -> None:
+    referenced = sorted(arrow_candidate_ids_from_analysis(analysis))
+    if not referenced:
+        return
+    path = out_dir / "arrows" / "arrow_candidates.json"
+    if not path.is_file():
+        raise FileNotFoundError(
+            "expert response references arrow candidates, but arrows/arrow_candidates.json is missing. "
+            "Run `hfe detect-arrows --run-dir <run-dir>` before apply."
+        )
+    candidates = read_arrow_candidates(out_dir)
+    missing = [arrow_id for arrow_id in referenced if arrow_id not in candidates]
+    if missing:
+        raise ValueError(f"Unknown arrow candidate reference(s): {', '.join(missing)}")
+
+
+def read_arrow_candidates(out_dir: Path) -> dict[str, dict[str, Any]]:
+    path = out_dir / "arrows" / "arrow_candidates.json"
+    if not path.is_file():
+        return {}
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.arrow_candidates.v1":
+        raise ValueError(f"Unexpected arrow candidates schema: {payload.get('schema')!r}")
+    rows = payload.get("candidates")
+    if not isinstance(rows, list):
+        raise ValueError("arrows/arrow_candidates.json candidates must be a list")
+    candidates: dict[str, dict[str, Any]] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"arrow candidate {index} must be an object")
+        arrow_id = row.get("arrow_id")
+        if not isinstance(arrow_id, str) or not arrow_id:
+            raise ValueError(f"arrow candidate {index} must contain arrow_id")
+        candidates[arrow_id] = row
+    return candidates
+
+
 def read_ocr_text_spans(out_dir: Path) -> dict[str, dict[str, Any]]:
     path = out_dir / "ocr" / "text_spans.json"
     if not path.is_file():
@@ -726,6 +770,23 @@ def ocr_text_candidate_ids_from_analysis(analysis: dict[str, Any]) -> set[str]:
             continue
         for source_id in source_ids:
             if isinstance(source_id, str) and source_id.startswith("TXT_"):
+                ids.add(source_id)
+    return ids
+
+
+def arrow_candidate_ids_from_analysis(analysis: dict[str, Any]) -> set[str]:
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        return set()
+    ids: set[str] = set()
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        source_ids = element.get("source_candidate_ids")
+        if not isinstance(source_ids, list):
+            continue
+        for source_id in source_ids:
+            if isinstance(source_id, str) and source_id.startswith("ARR_"):
                 ids.add(source_id)
     return ids
 
@@ -1132,6 +1193,103 @@ def ensure_svg_crop_asset_refs(svg: str, out_dir: Path, analysis: dict[str, Any]
         raise ValueError("SVG root must contain a closing </svg> tag before crop assets can be inserted")
     updated = svg[: closing.start()] + "\n" + "\n".join(insertions) + "\n" + svg[closing.start() :]
     return updated, inserted_refs
+
+
+def ensure_svg_arrow_candidate_refs(svg: str, out_dir: Path, analysis: dict[str, Any]) -> tuple[str, list[str]]:
+    candidates = read_arrow_candidates(out_dir)
+    if not candidates:
+        return svg, []
+    elements = analysis.get("elements")
+    if not isinstance(elements, list):
+        return svg, []
+    existing_ids = set(re.findall(r'data-arrow-candidate-id=["\']([^"\']+)["\']', svg))
+    insertions: list[str] = []
+    inserted: list[str] = []
+    needs_marker = False
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
+            continue
+        if element.get("asset_strategy") != "svg_self_draw":
+            continue
+        source_ids = element.get("source_candidate_ids")
+        if not isinstance(source_ids, list):
+            continue
+        for source_id in source_ids:
+            if not isinstance(source_id, str) or not source_id.startswith("ARR_") or source_id in existing_ids:
+                continue
+            candidate = candidates.get(source_id)
+            if not candidate:
+                continue
+            arrow_svg = svg_arrow_element_from_candidate(source_id, candidate, str(element.get("box_id") or ""))
+            if arrow_svg:
+                insertions.append(arrow_svg)
+                inserted.append(source_id)
+                existing_ids.add(source_id)
+                if "marker-" in arrow_svg:
+                    needs_marker = True
+    if not insertions:
+        return svg, []
+    closing = re.search(r"</svg\s*>\s*$", svg, flags=re.IGNORECASE)
+    if not closing:
+        raise ValueError("SVG root must contain a closing </svg> tag before arrow candidates can be inserted")
+    defs = arrow_marker_defs() if needs_marker and "id=\"hfe-arrowhead\"" not in svg else ""
+    block = "\n".join([defs, *insertions]) if defs else "\n".join(insertions)
+    updated = svg[: closing.start()] + "\n" + block + "\n" + svg[closing.start() :]
+    return updated, inserted
+
+
+def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], box_id: str) -> str | None:
+    if candidate.get("vectorization_status") != "ok":
+        return None
+    polyline = candidate.get("polyline")
+    if not isinstance(polyline, list) or len(polyline) < 2:
+        return None
+    points: list[list[int]] = []
+    for point in polyline:
+        if not isinstance(point, list) or len(point) != 2:
+            return None
+        points.append([int(round(float(point[0]))), int(round(float(point[1])))])
+    stroke = str(candidate.get("stroke") or "#333333")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", stroke):
+        stroke = "#333333"
+    stroke_width = candidate.get("stroke_width")
+    try:
+        stroke_width_value = max(1.0, float(stroke_width))
+    except (TypeError, ValueError):
+        stroke_width_value = 2.0
+    marker_attrs = []
+    if candidate.get("marker_start"):
+        marker_attrs.append('marker-start="url(#hfe-arrowhead)"')
+    if candidate.get("marker_end"):
+        marker_attrs.append('marker-end="url(#hfe-arrowhead)"')
+    common = (
+        f'stroke="{svg_attr(stroke)}" stroke-width="{stroke_width_value:.2f}" '
+        'fill="none" stroke-linecap="round" stroke-linejoin="round" '
+        f'data-arrow-candidate-id="{svg_attr(arrow_id)}" '
+        f'data-box-id="{svg_attr(box_id)}"'
+    )
+    marker_text = (" " + " ".join(marker_attrs)) if marker_attrs else ""
+    if len(points) == 2:
+        start, end = points
+        return (
+            f'<line x1="{start[0]}" y1="{start[1]}" x2="{end[0]}" y2="{end[1]}" '
+            f"{common}{marker_text}/>"
+        )
+    point_text = " ".join(f"{x},{y}" for x, y in points)
+    return f'<polyline points="{svg_attr(point_text)}" {common}{marker_text}/>'
+
+
+def arrow_marker_defs() -> str:
+    return (
+        '<defs>'
+        '<marker id="hfe-arrowhead" markerWidth="10" markerHeight="10" refX="8" refY="5" '
+        'orient="auto-start-reverse" markerUnits="strokeWidth">'
+        '<path d="M 0 0 L 10 5 L 0 10 z" fill="#333333"/>'
+        '</marker>'
+        '</defs>'
+    )
 
 
 def svg_image_hrefs(svg: str) -> set[str]:
@@ -1655,11 +1813,13 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
     top_component_diffs = component_pixel_diff[:10]
     granularity_warnings = component_granularity_warnings(components)
     ocr_text_review = build_ocr_text_review(out_dir, analysis)
+    arrow_review = build_arrow_review(out_dir, analysis)
     payload = {
         "schema": "happyfigure.edit.quality_report.v1",
         "component_count": len(components),
         "components": components,
         "ocr_text_review": ocr_text_review,
+        "arrow_review": arrow_review,
         "granularity_warnings": granularity_warnings,
         "pixel_diff": pixel_diff,
         "component_pixel_diff": component_pixel_diff,
@@ -1675,6 +1835,48 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
     write_json(path, payload)
     write_quality_summary(out_dir, payload)
     return path
+
+
+def build_arrow_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, Any]:
+    candidates = read_arrow_candidates(out_dir)
+    if not candidates:
+        return {}
+    referenced = arrow_candidate_ids_from_analysis(analysis)
+    unreferenced: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for arrow_id, candidate in candidates.items():
+        if candidate.get("vectorization_status") != "ok":
+            failed.append(minimal_arrow_candidate_row(candidate))
+            continue
+        confidence = float(candidate.get("confidence", 0.0) or 0.0)
+        if arrow_id not in referenced and confidence >= 0.75:
+            unreferenced.append(
+                {
+                    **minimal_arrow_candidate_row(candidate),
+                    "suggestion": "High-confidence arrow candidate was not referenced; verify whether the response missed a connector.",
+                }
+            )
+    return {
+        "schema": "happyfigure.edit.arrow_review.v1",
+        "source": "arrows/arrow_candidates.json",
+        "candidate_count": len(candidates),
+        "referenced_arrow_count": len(referenced),
+        "unreferenced_high_confidence": unreferenced,
+        "failed_vectorization": failed,
+    }
+
+
+def minimal_arrow_candidate_row(candidate: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "arrow_id": candidate.get("arrow_id"),
+        "bbox": candidate.get("bbox"),
+        "score": candidate.get("score"),
+        "confidence": candidate.get("confidence"),
+        "vectorization_status": candidate.get("vectorization_status"),
+        "polyline": candidate.get("polyline"),
+        "marker_start": candidate.get("marker_start"),
+        "marker_end": candidate.get("marker_end"),
+    }
 
 
 def build_ocr_text_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, Any]:

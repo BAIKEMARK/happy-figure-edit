@@ -108,6 +108,20 @@ class SkillExpertRunnerTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def write_arrow_candidates(self, out_dir: Path, candidates: list[dict]) -> None:
+        arrow_dir = out_dir / "arrows"
+        arrow_dir.mkdir(exist_ok=True)
+        (arrow_dir / "arrow_candidates.json").write_text(
+            json.dumps(
+                {
+                    "schema": "happyfigure.edit.arrow_candidates.v1",
+                    "candidates": candidates,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
     def ocr_span(
         self,
         text_id: str,
@@ -712,6 +726,123 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("TXT_999", result.stderr + result.stdout)
+
+    def test_apply_response_fails_for_unknown_arrow_candidate_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (120, 80), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_arrow_candidates(out_dir, [])
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "References an unknown arrow candidate.",
+                            "elements": [
+                                {
+                                    "box_id": "A001",
+                                    "source_candidate_ids": ["ARR_404"],
+                                    "bbox": [20, 30, 70, 8],
+                                    "kind": "arrow",
+                                    "asset_strategy": "svg_self_draw",
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ARR_404", result.stderr + result.stdout)
+
+    def test_apply_response_inserts_svg_arrow_from_candidate_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image_path = root / "input.png"
+            Image.new("RGB", (120, 80), "white").save(image_path)
+            out_dir = root / "run"
+            subprocess.run([sys.executable, str(RUNNER), "--image", str(image_path), "--out-dir", str(out_dir)], check=True)
+            self.write_empty_sam3_icon_crops(out_dir)
+            self.write_arrow_candidates(
+                out_dir,
+                [
+                    {
+                        "arrow_id": "ARR_001",
+                        "bbox": [12, 28, 90, 10],
+                        "source_prompts": ["arrow"],
+                        "score": 0.91,
+                        "polyline": [[12, 32], [92, 32], [102, 32]],
+                        "marker_start": False,
+                        "marker_end": True,
+                        "stroke": "#333333",
+                        "stroke_width": 2.5,
+                        "path_type": "polyline",
+                        "vectorization_status": "ok",
+                        "confidence": 0.86,
+                    }
+                ],
+            )
+            response = out_dir / "expert_response.json"
+            response.write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.expert_response.v1",
+                        "element_analysis": {
+                            "schema": "happyfigure.edit.element_analysis.v1",
+                            "source": "skill_expert_model",
+                            "canvas": {"width": 120, "height": 80},
+                            "strategy_summary": "References a deterministic arrow candidate.",
+                            "elements": [
+                                {
+                                    "box_id": "A001",
+                                    "source_candidate_ids": ["ARR_001"],
+                                    "bbox": [12, 28, 90, 10],
+                                    "kind": "arrow",
+                                    "asset_strategy": "svg_self_draw",
+                                    "confidence": "high",
+                                    "reason": "Use arrow candidate geometry.",
+                                    "evidence": ["ARR_001"],
+                                }
+                            ],
+                        },
+                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, str(RUNNER), "apply-response", "--run-dir", str(out_dir), "--response", str(response)],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            svg = (out_dir / "output.svg").read_text(encoding="utf-8")
+            self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
+            self.assertIn("<polyline", svg)
+            self.assertIn("marker-end", svg)
+            quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
+            self.assertEqual(quality["arrow_review"]["unreferenced_high_confidence"], [])
 
     def test_apply_response_reports_ocr_text_mismatch_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

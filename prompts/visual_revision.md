@@ -11,6 +11,7 @@ You are given:
 - `quality_report.json`,
 - current `expert_response.json`,
 - candidate summary and OCR/SAM evidence.
+- arrow candidates from `arrows/arrow_candidates.json` when available.
 
 Your task:
 Decide whether the current reconstruction needs revision.
@@ -43,9 +44,10 @@ Revision rules:
 - Do not convert complex icons or logos into hand-drawn SVG.
 - If a crop includes external label text, split the label into SVG text and tighten the crop bbox.
 - If OCR text is inside an icon/logo, normally leave it inside the crop.
+- If an arrow/connector is missing or badly hand-drawn and a matching `ARR_###` candidate exists, revise the element to cite that `ARR_###` instead of writing a custom SVG path.
+- Prefer fixing ARR references, direction, or missed candidates over rewriting complex arrow SVG by hand.
 
 Output requirements:
 - Output a complete replacement `expert_response.json`, not a patch.
 - The JSON must use schema `happyfigure.edit.expert_response.v1`.
 - The JSON must pass `hfe apply`.
-

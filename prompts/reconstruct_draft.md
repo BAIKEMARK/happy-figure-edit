@@ -10,6 +10,7 @@ You are given:
 - `evidence.json` with exact canvas size,
 - SAM icon/logo candidates from `sam3/sam_icon_crops.json`,
 - OCR text candidates from `ocr/text_spans.json`,
+- arrow/line/connector candidates from `arrows/arrow_candidates.json`,
 - `candidate_summary.json`,
 - reconstruction rules from `references/expert_response_contract.md`.
 
@@ -26,6 +27,7 @@ Important runtime boundary:
 - Do not enumerate unchanged SAM_ICON candidates in `element_analysis` or in the SVG.
 - Do not add `<image href="assets/SAM_ICON_###.png">` for unchanged SAM icons; hfe apply inserts those raster references.
 - Only mention a `SAM_ICON_###` id when you need to override a clearly wrong SAM bbox or classification. In that case keep it as `crop_nobg`, cite the same id in `source_candidate_ids`, and explain the correction.
+- Arrow candidates use `ARR_###` ids. For arrows, lines, and connectors that are covered by `arrows/arrow_candidates.json`, create a normal `kind: "arrow"` / `asset_strategy: "svg_self_draw"` element and cite the matching `ARR_###` in `source_candidate_ids`; do not hand-write a complex SVG path for that candidate. `hfe apply` will insert the `<line>` or `<polyline>` from the candidate geometry.
 - Your main responsibility is to reconstruct the editable structure around those fixed assets: background, panels, arrows, connectors, labels, tables, grouping frames, and OCR-supported text.
 
 Use these strategies:
@@ -33,6 +35,8 @@ Use these strategies:
 - Use `crop` or `crop_nobg` for icons, logos, pictograms, dense mini-illustrations, screenshots, photos, heatmaps, complex plots, and high-entropy local graphics.
 - SAM candidates are image assets by default and are auto-merged by hfe apply. Do not redraw SAM icons as SVG unless the candidate is clearly not an icon and is actually a simple editable shape.
 - OCR candidates are evidence only. Do not blindly convert every OCR span into SVG text.
+- Arrow candidates are geometry evidence. Prefer citing `ARR_###` for recoverable arrows/connectors, and only draw an arrow manually when no candidate exists or the candidate is clearly wrong.
+- Use arrow candidates before attempting any hand-drawn connector geometry.
 - Text inside an icon/logo should normally stay inside the crop.
 - Text outside icons should usually become editable SVG text when it is a meaningful label, title, paragraph, legend, table cell, or annotation.
 - `crop` keeps the original background; use it when background, card color, shadow, thumbnail content, or local texture matters.
@@ -45,12 +49,13 @@ Hard SVG rules:
 - Raster image hrefs must be exactly `assets/<box_id>.png`.
 - Every raster image element must correspond to an element using `crop` or `crop_nobg`.
 - Omit raster image elements for unchanged SAM_ICON assets; hfe apply inserts them after merging SAM candidates.
+- Omit manual SVG arrow geometry for cited ARR candidates; hfe apply inserts candidate arrows after validating the reference.
 - Text should be actual SVG `<text>` / `<tspan>` where reasonably editable.
 - Preserve visual meaning over pixel-perfect decoration.
 
 Element rules:
 - Every element must have stable `box_id`, integer `bbox`, `kind`, `asset_strategy`, `confidence`, `reason`, and `evidence`.
-- Use `source_candidate_ids` when relying on `TXT_###` or `SAM_ICON_###`.
+- Use `source_candidate_ids` when relying on `TXT_###`, `SAM_ICON_###`, or `ARR_###`.
 - Bboxes must be tight enough to avoid swallowing neighboring labels.
 - Do not create one giant bbox for the whole figure unless the whole image is truly a single dense raster object.
 

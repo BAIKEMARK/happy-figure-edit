@@ -300,6 +300,10 @@ def run_segmentation(
     device: str = "cpu",
     max_masks_per_prompt: int = 80,
     merge_threshold: float = 0.0,
+    include_masks: bool = False,
+    mask_dir: Path | None = None,
+    mask_prefix: str = "MASK",
+    mask_rel_base: Path | None = None,
 ) -> dict[str, Any]:
     import torch
     from sam3.model_builder import build_sam3_image_model
@@ -324,6 +328,7 @@ def run_segmentation(
 
             boxes = state["boxes"].detach().cpu().tolist() if "boxes" in state else []
             scores = state["scores"].detach().cpu().tolist() if "scores" in state else []
+            masks = _state_masks(state) if include_masks else None
 
             ranked = sorted(enumerate(zip(boxes, scores)), key=lambda x: float(x[1][1]), reverse=True)
             ranked = ranked[:max_masks_per_prompt]
@@ -335,14 +340,25 @@ def run_segmentation(
                 if x2 <= x1 or y2 <= y1:
                     continue
                 region_id = f"{spec['id']}_{len(raw_regions)+1:03d}"
-                raw_regions.append({
+                region = {
                     "id": region_id,
                     "prompt_id": spec["id"],
                     "prompt": spec["text"],
                     "score": float(score),
                     "bbox": [x1, y1, x2, y2],
                     "area_ratio": ((x2-x1)*(y2-y1)) / float(width*height),
-                })
+                }
+                if include_masks and masks is not None and mask_dir is not None and local_idx < len(masks):
+                    mask_path = save_region_mask(
+                        masks[local_idx],
+                        mask_dir,
+                        f"{mask_prefix}_{len(raw_regions)+1:03d}.png",
+                    )
+                    if mask_rel_base is not None:
+                        region["mask_path"] = mask_path.relative_to(mask_rel_base).as_posix()
+                    else:
+                        region["mask_path"] = str(mask_path)
+                raw_regions.append(region)
 
     # Merge overlapping boxes (optional)
     if merge_threshold > 0 and len(raw_regions) > 1:
@@ -355,6 +371,34 @@ def run_segmentation(
         "device": device,
         "created_at": int(time.time()),
     }
+
+
+def _state_masks(state: dict[str, Any]) -> Any | None:
+    for key in ("masks", "pred_masks", "mask_logits"):
+        value = state.get(key)
+        if value is not None:
+            try:
+                return value.detach().cpu().numpy()
+            except AttributeError:
+                return value
+    return None
+
+
+def save_region_mask(mask: Any, mask_dir: Path, filename: str) -> Path:
+    import numpy as np
+    from PIL import Image
+
+    array = np.asarray(mask)
+    while array.ndim > 2:
+        array = array[0] if array.shape[0] == 1 else array.squeeze()
+        if array.ndim <= 2:
+            break
+    if array.dtype != bool:
+        array = array > 0
+    path = mask_dir / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray((array.astype("uint8") * 255)).save(path)
+    return path
 
 
 def build_icon_crop_elements(regions: list[dict[str, Any]]) -> dict[str, Any]:

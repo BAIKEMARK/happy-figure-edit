@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import doctor, run_runtime, runtime_setup, setup_rmbg, workflow
-from .segmentation import ocr_text, sam3
+from .segmentation import arrows, ocr_text, sam3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
     detect_text.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
     detect_text.add_argument("--text-score", type=float, default=0.5, help="Minimum OCR confidence score")
     detect_text.add_argument("--no-overlay", action="store_true", help="Do not write ocr/text_overlay.png")
+
+    detect_arrows = subparsers.add_parser("detect-arrows", help="Run SAM3 arrow/line/connector candidate detection for a run")
+    detect_arrows.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
+    detect_arrows.add_argument("--prompts", default=arrows.DEFAULT_ARROW_PROMPTS, help="Comma-separated SAM3 prompt texts")
+    detect_arrows.add_argument("--no-overlay", action="store_true", help="Do not write arrows/arrow_overlay.png")
 
     summarize = subparsers.add_parser("summarize-candidates", help="Summarize SAM/OCR candidates for model stages")
     summarize.add_argument("--run-dir", required=True, help="Existing run directory")
@@ -86,6 +91,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _segment_icons(args)
     if args.command == "detect-text":
         return _detect_text(args)
+    if args.command == "detect-arrows":
+        return _detect_arrows(args)
     if args.command == "summarize-candidates":
         return _summarize_candidates(args)
     if args.command == "run":
@@ -189,6 +196,25 @@ def _detect_text(args: argparse.Namespace) -> int:
         "text_spans": str(text_path),
         "text_overlay": str(overlay_path) if overlay_path is not None else None,
         "span_count": len(payload.get("spans", [])) if isinstance(payload.get("spans"), list) else 0,
+    }
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _detect_arrows(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
+    image_path = _segment_image_path(run_dir)
+    candidates_path, overlay_path, payload = arrows.detect_arrow_candidates(
+        image_path,
+        run_dir,
+        prompts=args.prompts,
+        write_overlay=not args.no_overlay,
+    )
+    result = {
+        "status": "ok",
+        "arrow_candidates": str(candidates_path),
+        "arrow_overlay": str(overlay_path) if overlay_path is not None else None,
+        "candidate_count": len(payload.get("candidates", [])) if isinstance(payload.get("candidates"), list) else 0,
     }
     print(json.dumps(result, ensure_ascii=False))
     return 0

@@ -33,6 +33,7 @@ class CliLayoutTest(unittest.TestCase):
             "prepare",
             "segment-icons",
             "detect-text",
+            "detect-arrows",
             "summarize-candidates",
             "run",
             "apply",
@@ -121,6 +122,14 @@ class CliLayoutTest(unittest.TestCase):
         self.assertIn("--text-score", result.stdout)
         self.assertIn("--no-overlay", result.stdout)
 
+    def test_detect_arrows_help_is_available(self) -> None:
+        result = self.run_module_cli("detect-arrows", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("--run-dir", result.stdout)
+        self.assertIn("--prompts", result.stdout)
+        self.assertIn("--no-overlay", result.stdout)
+
     def test_run_help_is_available(self) -> None:
         result = self.run_module_cli("run", "--help")
 
@@ -137,6 +146,7 @@ class CliLayoutTest(unittest.TestCase):
             self.assertIn(flag, result.stdout)
         self.assertNotIn("--run-dir", result.stdout)
         self.assertNotIn("--out-dir", result.stdout)
+        self.assertIn("detect-arrows", result.stdout)
 
 
 if __name__ == "__main__":

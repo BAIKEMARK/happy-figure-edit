@@ -15,7 +15,7 @@ from PIL import Image
 import yaml
 
 from . import workflow
-from .segmentation import ocr_text, sam3
+from .segmentation import arrows, ocr_text, sam3
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +27,7 @@ RUN_STAGES = [
     "prepare",
     "segment-icons",
     "detect-text",
+    "detect-arrows",
     "summarize-candidates",
     "reconstruct_draft",
     "apply",
@@ -52,6 +53,8 @@ class RuntimeHooks(Protocol):
     def segment_icons(self, run_dir: Path) -> None: ...
 
     def detect_text(self, run_dir: Path) -> None: ...
+
+    def detect_arrows(self, run_dir: Path) -> None: ...
 
     def apply(self, run_dir: Path, response: Path) -> None: ...
 
@@ -86,6 +89,9 @@ class DefaultHooks:
 
     def detect_text(self, run_dir: Path) -> None:
         ocr_text.detect_text_spans(input_image_path(run_dir), run_dir)
+
+    def detect_arrows(self, run_dir: Path) -> None:
+        arrows.detect_arrow_candidates(input_image_path(run_dir), run_dir)
 
     def apply(self, run_dir: Path, response: Path) -> None:
         workflow.apply_expert_response(run_dir, response)
@@ -146,6 +152,14 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
         record_stage(run_dir, manifest, "detect-text", "skipped")
     if stop_at(options, "detect-text"):
         return stop_result(run_dir, manifest, "detect-text")
+
+    if not (options.resume and (run_dir / "arrows" / "arrow_candidates.json").is_file()):
+        hooks.detect_arrows(run_dir)
+        record_stage(run_dir, manifest, "detect-arrows", "complete")
+    else:
+        record_stage(run_dir, manifest, "detect-arrows", "skipped")
+    if stop_at(options, "detect-arrows"):
+        return stop_result(run_dir, manifest, "detect-arrows")
 
     summary_path = summarize_candidates(run_dir)
     record_stage(run_dir, manifest, "summarize-candidates", "complete", {"output": rel(run_dir, summary_path)})
@@ -465,6 +479,7 @@ def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
         "candidate_summary": artifact_ref(run_dir, "candidate_summary.json"),
         "sam_icon_crops": artifact_ref(run_dir, "sam3/sam_icon_crops.json"),
         "ocr_text_spans": artifact_ref(run_dir, "ocr/text_spans.json"),
+        "arrow_candidates": artifact_ref(run_dir, "arrows/arrow_candidates.json"),
         "original_image": str(input_image_path(run_dir)) if (run_dir / "evidence.json").is_file() else None,
     }
     if stage == "visual_revision":
@@ -805,14 +820,19 @@ def summarize_candidates(run_dir: Path) -> Path:
     sam = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json", {})
     risks = read_json_if_exists(run_dir / "sam3" / "sam_icon_text_risks.json", {})
     ocr = read_json_if_exists(run_dir / "ocr" / "text_spans.json", {})
+    arrow_payload = read_json_if_exists(run_dir / "arrows" / "arrow_candidates.json", {})
     sam_elements = sam.get("elements", []) if isinstance(sam.get("elements"), list) else []
     risk_elements = risks.get("elements", []) if isinstance(risks.get("elements"), list) else []
     spans = ocr.get("spans", []) if isinstance(ocr.get("spans"), list) else []
+    arrow_candidates = (
+        arrow_payload.get("candidates", []) if isinstance(arrow_payload.get("candidates"), list) else []
+    )
     payload = {
         "schema": "happyfigure.edit.candidate_summary.v1",
         "counts": {
             "sam_icons": len(sam_elements),
             "ocr_text_spans": len(spans),
+            "arrow_candidates": len(arrow_candidates),
             "sam_icon_text_risks": len(risk_elements),
         },
         "sam_icons": [
@@ -837,10 +857,27 @@ def summarize_candidates(run_dir: Path) -> Path:
             for row in spans
             if isinstance(row, dict)
         ],
+        "arrow_candidates": [
+            {
+                "arrow_id": row.get("arrow_id"),
+                "bbox": row.get("bbox"),
+                "score": row.get("score"),
+                "polyline": row.get("polyline"),
+                "marker_start": row.get("marker_start"),
+                "marker_end": row.get("marker_end"),
+                "stroke": row.get("stroke"),
+                "stroke_width": row.get("stroke_width"),
+                "vectorization_status": row.get("vectorization_status"),
+                "confidence": row.get("confidence"),
+            }
+            for row in arrow_candidates
+            if isinstance(row, dict)
+        ],
         "risk_items": risk_elements,
         "notes": [
             "OCR spans are evidence, not automatic SVG text.",
             "SAM icon candidates remain crop_nobg image assets by default.",
+            "Arrow candidates are geometry evidence; cite ARR_### instead of hand-drawing recoverable arrows.",
         ],
     }
     path = run_dir / "candidate_summary.json"
@@ -989,7 +1026,7 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
         path = run_dir / rel_path
         if path.exists():
             entries.append({"path": rel_path, "kind": artifact_kind(path), "size_bytes": path.stat().st_size})
-    for folder in ["sam3", "ocr", "agent_images", "agent_requests", "agent_responses", "assets"]:
+    for folder in ["sam3", "ocr", "arrows", "agent_images", "agent_requests", "agent_responses", "assets"]:
         base = run_dir / folder
         if not base.exists():
             continue

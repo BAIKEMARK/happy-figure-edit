@@ -97,7 +97,15 @@ The manual sequence below remains the debugging path and is also the contract th
 
    This writes `ocr/text_spans.json` and `ocr/text_overlay.png`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
 
-5. Summarize deterministic candidates:
+5. Run arrow/line/connector candidate detection:
+
+   ```bash
+   hfe detect-arrows --run-dir outputs/<image-stem>/work
+   ```
+
+   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, and mask artifacts. Treat `ARR_###` ids as geometry evidence for arrows/connectors; cite them instead of hand-drawing recoverable arrow paths.
+
+6. Summarize deterministic candidates:
 
    ```bash
    hfe summarize-candidates --run-dir outputs/<image-stem>/work
@@ -105,12 +113,13 @@ The manual sequence below remains the debugging path and is also the contract th
 
    This writes `candidate_summary.json` for the fixed model stages.
 
-6. Write `outputs/<image-stem>/work/expert_response.json`.
+7. Write `outputs/<image-stem>/work/expert_response.json`.
 
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable when they can be faithfully redrawn.
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.
    - SVG image hrefs must use `assets/<box_id>.png`; `hfe apply` creates those files from element bboxes.
    - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
+   - Use `source_candidate_ids: ["ARR_###"]` when an arrow/connector uses `arrows/arrow_candidates.json`; `hfe apply` inserts the SVG line/polyline.
    - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 
 7. Apply and review:
