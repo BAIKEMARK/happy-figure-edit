@@ -19,6 +19,7 @@ from . import sam3
 
 ARROW_CANDIDATES_SCHEMA = "happyfigure.edit.arrow_candidates.v1"
 DEFAULT_ARROW_PROMPTS = "arrow,line,connector"
+DEFAULT_ARROW_CONFIDENCE_THRESHOLD = 0.40
 
 
 def detect_arrow_candidates(
@@ -49,6 +50,7 @@ def detect_arrow_candidates(
             merge_threshold=0.85,
         )
     )
+    prompt_specs = arrow_prompt_specs(prompts)
     device = config.device
     if device == "auto":
         import torch
@@ -64,7 +66,7 @@ def detect_arrow_candidates(
     sam3.patch_vitdet_addmm()
     result = sam3.run_segmentation(
         image,
-        config.prompts,
+        prompt_specs,
         paths,
         device=device,
         max_masks_per_prompt=config.max_masks,
@@ -128,6 +130,7 @@ def build_arrow_candidates_from_regions(
         "source": "sam3_arrow_prompts",
         "policy": {
             "prompts": DEFAULT_ARROW_PROMPTS.split(","),
+            "confidence_threshold": DEFAULT_ARROW_CONFIDENCE_THRESHOLD,
             "purpose": "Arrow geometry candidate layer; model selects or corrects ARR references.",
         },
         "image": {"path": str(image_path)},
@@ -138,7 +141,23 @@ def build_arrow_candidates_from_regions(
     overlay_path = arrow_dir / "arrow_overlay.png" if write_overlay else None
     if overlay_path is not None:
         write_arrow_overlay(image_path, candidates, overlay_path)
+        write_clean_mask_overlay(image_path, run_dir, candidates, arrow_dir / "clean_mask_overlay.png")
     return arrow_path, overlay_path, payload
+
+
+def arrow_prompt_specs(prompts: str) -> list[dict[str, Any]]:
+    specs = []
+    for text in [part.strip() for part in prompts.split(",") if part.strip()]:
+        specs.append(
+            {
+                "id": text.replace(" ", "_"),
+                "text": text,
+                "confidence_threshold": DEFAULT_ARROW_CONFIDENCE_THRESHOLD,
+            }
+        )
+    if not specs:
+        raise ValueError("detect-arrows requires at least one prompt")
+    return specs
 
 
 def suppress_non_arrow_pollution(mask: np.ndarray, run_dir: Path, region: dict[str, Any]) -> np.ndarray:
@@ -406,6 +425,35 @@ def write_arrow_overlay(image_path: Path, candidates: list[dict[str, Any]], outp
             draw.line([tuple(point) for point in polyline], fill="#00aa66", width=2)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     image.save(output_path)
+
+
+def write_clean_mask_overlay(
+    image_path: Path,
+    run_dir: Path,
+    candidates: list[dict[str, Any]],
+    output_path: Path,
+) -> None:
+    with Image.open(image_path) as opened:
+        base = opened.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    for candidate in candidates:
+        clean_rel = candidate.get("clean_mask_path")
+        if not isinstance(clean_rel, str):
+            continue
+        clean_path = run_dir / clean_rel
+        if not clean_path.is_file():
+            continue
+        mask = Image.open(clean_path).convert("L")
+        tint = Image.new("RGBA", base.size, (255, 0, 160, 92))
+        overlay.alpha_composite(Image.composite(tint, Image.new("RGBA", base.size, (0, 0, 0, 0)), mask))
+        bbox = candidate.get("bbox")
+        if valid_xywh(bbox):
+            x, y, w, h = bbox
+            draw.rectangle([x, y, x + w, y + h], outline=(255, 0, 160, 220), width=2)
+            draw.text((x + 3, y + 3), arrow_overlay_label(candidate), fill=(255, 0, 160, 255), font=overlay_font())
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.alpha_composite(base, overlay).convert("RGB").save(output_path)
 
 
 def arrow_overlay_label(candidate: dict[str, Any]) -> str:

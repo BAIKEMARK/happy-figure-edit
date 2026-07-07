@@ -102,6 +102,7 @@ class ArrowCandidateArtifactTest(unittest.TestCase):
 
             self.assertTrue(arrow_path.is_file())
             self.assertTrue(overlay_path and overlay_path.is_file())
+            self.assertTrue((run_dir / "arrows" / "clean_mask_overlay.png").is_file())
             self.assertEqual(payload["schema"], "happyfigure.edit.arrow_candidates.v1")
             self.assertEqual(payload["candidates"][0]["arrow_id"], "ARR_001")
             self.assertEqual(payload["candidates"][0]["vectorization_status"], "ok")
@@ -113,6 +114,14 @@ class ArrowCandidateArtifactTest(unittest.TestCase):
         label = arrows.arrow_overlay_label({"arrow_id": "ARR_001", "score": 0.8765})
 
         self.assertEqual(label, "ARR_001 0.88")
+
+    def test_default_arrow_prompt_threshold_is_040(self) -> None:
+        from happy_figure_edit.segmentation import arrows
+
+        prompts = arrows.arrow_prompt_specs("arrow,line,connector")
+
+        self.assertEqual([prompt["text"] for prompt in prompts], ["arrow", "line", "connector"])
+        self.assertEqual({prompt["confidence_threshold"] for prompt in prompts}, {0.40})
 
 
 if __name__ == "__main__":

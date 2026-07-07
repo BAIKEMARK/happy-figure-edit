@@ -96,7 +96,7 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 3. 必须运行 SAM3，生成 `sam3/sam_icon_crops.json`。
 4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
 5. 运行 `hfe detect-text`，生成 `ocr/text_spans.json` 和 `ocr/text_overlay.png` 作为整图 OCR 文本候选证据层。
-6. 运行 `hfe detect-arrows`，生成 `arrows/arrow_candidates.json` 和 `arrows/arrow_overlay.png` 作为箭头/连接线候选证据层。
+6. 运行 `hfe detect-arrows`，生成 `arrows/arrow_candidates.json`、`arrows/arrow_overlay.png` 和 `arrows/clean_mask_overlay.png` 作为箭头/连接线候选证据层。
 7. 由 agent/VLM 结合 SAM3 候选、OCR 候选、箭头候选和原图视觉信息拆解元素，写入 `expert_response.json`。
 8. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` / `ARR_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
 9. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
@@ -198,10 +198,11 @@ hfe detect-arrows --run-dir outputs/example/work --no-overlay
 这一步会生成:
 
 - `outputs/example/work/arrows/arrow_candidates.json`: `ARR_###` 箭头/线/连接线候选、bbox、polyline、marker、颜色和线宽估计。
-- `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图。
+- `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图，标签显示 `ARR_###` 和 SAM3 score。
+- `outputs/example/work/arrows/clean_mask_overlay.png`: 所有 clean mask 半透明叠加图，用于检查 mask 清理质量。
 - `outputs/example/work/arrows/masks/*.png` 和 `clean_masks/*.png`: SAM3 mask 和传统算法清理后的 mask。
 
-箭头候选是几何证据层。agent/VLM 应优先在 arrow 元素里引用 `ARR_###`，让 `hfe apply` 自动插入 SVG `<line>` / `<polyline>`；只有候选缺失或明显错误时才手画箭头。
+箭头候选是几何证据层。默认 SAM3 prompt 阈值是 `0.40`。agent/VLM 应优先在 arrow 元素里引用 `ARR_###`，让 `hfe apply` 自动插入 SVG `<line>` / `<polyline>`；只有候选缺失或明显错误时才手画箭头。
 
 汇总 SAM/OCR/箭头候选:
 
@@ -234,6 +235,7 @@ hfe apply \
 - `outputs/example/work/ocr/text_overlay.png`: 整图 OCR 候选叠加图。
 - `outputs/example/work/arrows/arrow_candidates.json`: 箭头/连接线候选，供 `ARR_###` 引用。
 - `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图。
+- `outputs/example/work/arrows/clean_mask_overlay.png`: clean mask 汇总叠加图。
 - `outputs/example/work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
 - `outputs/example/work/report.html`: 便于浏览的结果报告。
 - `outputs/example/work/rendered.png`: SVG 渲染结果。

@@ -34,8 +34,9 @@ Run `hfe detect-text --run-dir outputs/<image-stem>_work` after SAM3 and before 
 
 Run `hfe detect-arrows --run-dir outputs/<image-stem>_work` after OCR and before `hfe summarize-candidates`.
 
-- `arrows/arrow_candidates.json` is a SAM3 + traditional image processing candidate layer using `ARR_###` ids.
-- `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors.
+- `arrows/arrow_candidates.json` is a SAM3 + traditional image processing candidate layer using `ARR_###` ids. The default SAM3 prompt confidence threshold is `0.40`.
+- `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors; labels include the SAM3 score.
+- `arrows/clean_mask_overlay.png` shows all clean masks composited over the original image for mask-quality review.
 - Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` on `kind: "arrow"` / `asset_strategy: "svg_self_draw"` elements when useful.
 - `hfe apply` validates cited `ARR_###` ids and inserts SVG `<line>` / `<polyline>` geometry from the candidate. The model should not hand-write complex paths for arrows that already have a good candidate.
 - Unreferenced high-confidence arrow candidates are written to `quality_report.arrow_review`; they are review prompts, not hard failures.

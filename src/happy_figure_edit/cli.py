@@ -214,6 +214,7 @@ def _detect_arrows(args: argparse.Namespace) -> int:
         "status": "ok",
         "arrow_candidates": str(candidates_path),
         "arrow_overlay": str(overlay_path) if overlay_path is not None else None,
+        "clean_mask_overlay": str(run_dir / "arrows" / "clean_mask_overlay.png") if not args.no_overlay else None,
         "candidate_count": len(payload.get("candidates", [])) if isinstance(payload.get("candidates"), list) else 0,
     }
     print(json.dumps(result, ensure_ascii=False))
