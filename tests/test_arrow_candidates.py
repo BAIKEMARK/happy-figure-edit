@@ -107,6 +107,13 @@ class ArrowCandidateArtifactTest(unittest.TestCase):
             self.assertEqual(payload["candidates"][0]["vectorization_status"], "ok")
             self.assertTrue((run_dir / payload["candidates"][0]["clean_mask_path"]).is_file())
 
+    def test_arrow_overlay_label_includes_score(self) -> None:
+        from happy_figure_edit.segmentation import arrows
+
+        label = arrows.arrow_overlay_label({"arrow_id": "ARR_001", "score": 0.8765})
+
+        self.assertEqual(label, "ARR_001 0.88")
+
 
 if __name__ == "__main__":
     unittest.main()

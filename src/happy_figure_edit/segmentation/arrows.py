@@ -400,12 +400,21 @@ def write_arrow_overlay(image_path: Path, candidates: list[dict[str, Any]], outp
         if valid_xywh(bbox):
             x, y, w, h = bbox
             draw.rectangle([x, y, x + w, y + h], outline="#ff6600", width=3)
-            draw.text((x + 3, y + 3), str(candidate.get("arrow_id")), fill="#ff6600", font=overlay_font())
+            draw.text((x + 3, y + 3), arrow_overlay_label(candidate), fill="#ff6600", font=overlay_font())
         polyline = candidate.get("polyline")
         if isinstance(polyline, list) and len(polyline) >= 2:
             draw.line([tuple(point) for point in polyline], fill="#00aa66", width=2)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     image.save(output_path)
+
+
+def arrow_overlay_label(candidate: dict[str, Any]) -> str:
+    arrow_id = str(candidate.get("arrow_id") or "")
+    try:
+        score = float(candidate.get("score"))
+    except (TypeError, ValueError):
+        return arrow_id
+    return f"{arrow_id} {score:.2f}" if arrow_id else f"{score:.2f}"
 
 
 def overlay_font() -> ImageFont.ImageFont:
