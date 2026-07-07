@@ -705,18 +705,24 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
         for element in elements
         if isinstance(element, dict) and isinstance(element.get("box_id"), str)
     }
+    existing_arrow_bboxes = existing_svg_arrow_bboxes(elements)
     merged = 0
     for arrow_id, candidate in sorted(candidates.items()):
         if arrow_id in existing_source_ids:
             continue
         if not should_auto_merge_arrow_candidate(candidate):
             continue
+        bbox = candidate.get("bbox")
+        if not valid_bbox_xywh(bbox):
+            continue
+        if overlaps_existing_svg_arrow(bbox, existing_arrow_bboxes):
+            continue
         box_id = auto_arrow_box_id(arrow_id, existing_box_ids)
         elements.append(
             {
                 "box_id": box_id,
                 "source_candidate_ids": [arrow_id],
-                "bbox": candidate.get("bbox"),
+                "bbox": bbox,
                 "kind": "arrow",
                 "asset_strategy": "svg_self_draw",
                 "confidence": "medium",
@@ -731,12 +737,36 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
         )
         existing_source_ids.add(arrow_id)
         existing_box_ids.add(box_id)
+        existing_arrow_bboxes.append(bbox)
         merged += 1
     if merged:
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
             notes.append(f"Auto-merged {merged} high-quality arrow candidate(s) from arrows/arrow_candidates.json.")
     return merged
+
+
+def existing_svg_arrow_bboxes(elements: list[Any]) -> list[list[int]]:
+    bboxes: list[list[int]] = []
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
+            continue
+        if element.get("asset_strategy") != "svg_self_draw":
+            continue
+        bbox = element.get("bbox")
+        if valid_bbox_xywh(bbox):
+            bboxes.append(bbox)
+    return bboxes
+
+
+def overlaps_existing_svg_arrow(candidate_bbox: list[int], existing_bboxes: list[list[int]]) -> bool:
+    return any(
+        xywh_overlap_ratio(candidate_bbox, existing_bbox) >= 0.65
+        or xywh_overlap_ratio(existing_bbox, candidate_bbox) >= 0.65
+        for existing_bbox in existing_bboxes
+    )
 
 
 def should_auto_merge_arrow_candidate(candidate: dict[str, Any]) -> bool:
@@ -753,7 +783,28 @@ def should_auto_merge_arrow_candidate(candidate: dict[str, Any]) -> bool:
         stroke_width = float(candidate.get("stroke_width", 0.0) or 0.0)
     except (TypeError, ValueError):
         return False
-    return score >= 0.70 and confidence >= 0.75 and 1.0 <= stroke_width <= 6.0
+    return (
+        score >= 0.70
+        and confidence >= 0.75
+        and 1.0 <= stroke_width <= 10.0
+        and arrow_polyline_length(polyline) >= 18.0
+    )
+
+
+def arrow_polyline_length(polyline: list[Any]) -> float:
+    length = 0.0
+    previous: tuple[float, float] | None = None
+    for point in polyline:
+        if not isinstance(point, list) or len(point) != 2:
+            return 0.0
+        try:
+            current = (float(point[0]), float(point[1]))
+        except (TypeError, ValueError):
+            return 0.0
+        if previous is not None:
+            length += ((current[0] - previous[0]) ** 2 + (current[1] - previous[1]) ** 2) ** 0.5
+        previous = current
+    return length
 
 
 def auto_arrow_box_id(arrow_id: str, existing_box_ids: set[Any]) -> str:
