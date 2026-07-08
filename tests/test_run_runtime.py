@@ -87,7 +87,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             request = json.loads(request_path.read_text(encoding="utf-8"))
             self.assertEqual(request["stage"], "reconstruct_draft")
             self.assertEqual(request["response_schema"], "happyfigure.edit.expert_response.v1")
-            self.assertTrue((run_dir / "candidate_summary.json").is_file())
+            self.assertTrue((run_dir / "candidates.json").is_file())
+            self.assertFalse((run_dir / "candidate_summary.json").exists())
             self.assertTrue((run_dir / "candidate_reference.png").is_file())
             self.assertIsInstance(request.get("candidate_reference_visual_input"), dict)
             self.assertFalse((run_dir / "expert_response.json").exists())
@@ -120,10 +121,11 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertEqual(result["status"], "awaiting_model_response")
             request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             embedded = request["embedded_artifacts"]
-            self.assertEqual(embedded["sam_icon_crops"]["elements"][0]["box_id"], "SAM_ICON_001")
-            self.assertEqual(embedded["ocr_text_spans"]["spans"][0]["text_id"], "TXT_001")
-            self.assertEqual(embedded["arrow_candidates"]["candidates"][0]["arrow_id"], "ARR_001")
+            self.assertEqual(embedded["candidates"]["sam_icons"][0]["box_id"], "SAM_ICON_001")
+            self.assertEqual(embedded["candidates"]["ocr_text_spans"][0]["text_id"], "TXT_001")
+            self.assertEqual(embedded["candidates"]["arrow_candidates"][0]["arrow_id"], "ARR_001")
             summary = embedded["candidate_summary"]
+            self.assertEqual(summary["source"], "candidates.json")
             self.assertEqual(summary["sam_icons"][0]["reference_label"], "I001")
             self.assertEqual(summary["ocr_text_spans"][0]["reference_label"], "T001")
             self.assertEqual(summary["arrow_candidates"][0]["reference_label"], "A001")
@@ -356,7 +358,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertFalse((run_dir / "api_calls.jsonl").exists())
             index = json.loads((run_dir / "artifacts_index.json").read_text(encoding="utf-8"))
             refs = {artifact["path"] for artifact in index["artifacts"]}
-            self.assertIn("candidate_summary.json", refs)
+            self.assertIn("candidates.json", refs)
+            self.assertNotIn("candidate_summary.json", refs)
             self.assertIn("expert_response.json", refs)
             self.assertIn("output.svg", refs)
 
@@ -384,9 +387,10 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(result["status"], "stopped")
             self.assertEqual(result["until"], "summarize-candidates")
-            self.assertTrue((run_dir / "candidate_summary.json").is_file())
-            summary = json.loads((run_dir / "candidate_summary.json").read_text(encoding="utf-8"))
-            self.assertIn("arrow_candidates", summary)
+            self.assertTrue((run_dir / "candidates.json").is_file())
+            self.assertFalse((run_dir / "candidate_summary.json").exists())
+            candidates = json.loads((run_dir / "candidates.json").read_text(encoding="utf-8"))
+            self.assertIn("arrow_candidates", candidates)
             self.assertFalse((run_dir / "agent_requests").exists())
 
     def test_host_visual_revision_awaits_response_before_package(self) -> None:

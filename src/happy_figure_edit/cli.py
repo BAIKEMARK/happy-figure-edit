@@ -225,7 +225,7 @@ def _summarize_candidates(args: argparse.Namespace) -> int:
     reference_path = candidate_reference.write_candidate_reference(_segment_image_path(run_dir), run_dir)
     print(
         json.dumps(
-            {"status": "ok", "candidate_summary": str(path), "candidate_reference": str(reference_path)},
+            {"status": "ok", "candidates": str(path), "candidate_reference": str(reference_path)},
             ensure_ascii=False,
         )
     )
@@ -284,6 +284,7 @@ def _print_status(run_dir: Path) -> int:
             "quality_report": (run_dir / "quality_report.json").is_file(),
             "element_overlay": (run_dir / "element_overlay.png").is_file(),
             "ocr_text_spans": (run_dir / "ocr" / "text_spans.json").is_file(),
+            "candidates": (run_dir / "candidates.json").is_file(),
             "candidate_reference": (run_dir / "candidate_reference.png").is_file(),
         },
     }

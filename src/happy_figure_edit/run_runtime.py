@@ -178,15 +178,15 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
     if stop_at(options, "detect-arrows"):
         return stop_result(run_dir, manifest, "detect-arrows")
 
-    log_progress("summarize-candidates: writing candidate_summary.json and candidate_reference.png")
-    summary_path = summarize_candidates(run_dir)
+    log_progress("summarize-candidates: writing candidates.json and candidate_reference.png")
+    candidates_path = summarize_candidates(run_dir)
     reference_path = candidate_reference.write_candidate_reference(input_image_path(run_dir), run_dir)
     record_stage(
         run_dir,
         manifest,
         "summarize-candidates",
         "complete",
-        {"output": rel(run_dir, summary_path), "candidate_reference": rel(run_dir, reference_path)},
+        {"output": rel(run_dir, candidates_path), "candidate_reference": rel(run_dir, reference_path)},
     )
     if stop_at(options, "summarize-candidates"):
         return stop_result(run_dir, manifest, "summarize-candidates")
@@ -598,11 +598,8 @@ def runtime_contract(stage: str) -> dict[str, Any]:
 def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
     artifacts: dict[str, Any] = {
         "evidence": artifact_ref(run_dir, "evidence.json"),
-        "candidate_summary": artifact_ref(run_dir, "candidate_summary.json"),
+        "candidates": artifact_ref(run_dir, "candidates.json"),
         "candidate_reference": artifact_ref(run_dir, "candidate_reference.png"),
-        "sam_icon_crops": artifact_ref(run_dir, "sam3/sam_icon_crops.json"),
-        "ocr_text_spans": artifact_ref(run_dir, "ocr/text_spans.json"),
-        "arrow_candidates": artifact_ref(run_dir, "arrows/arrow_candidates.json"),
         "original_image": str(input_image_path(run_dir)) if (run_dir / "evidence.json").is_file() else None,
     }
     if stage == "visual_revision":
@@ -639,6 +636,9 @@ def embedded_agent_artifacts(run_dir: Path, artifacts: dict[str, Any]) -> dict[s
             embedded[name] = read_json(artifact_path)
         elif suffix in {".txt", ".md"}:
             embedded[name] = artifact_path.read_text(encoding="utf-8")
+    candidates = embedded.get("candidates")
+    if isinstance(candidates, dict):
+        embedded["candidate_summary"] = candidate_summary_from_candidates(candidates)
     return embedded
 
 
@@ -1113,6 +1113,16 @@ def load_model_response(path: Path) -> dict[str, Any]:
 
 
 def summarize_candidates(run_dir: Path) -> Path:
+    payload = build_candidates_payload(run_dir)
+    path = run_dir / "candidates.json"
+    write_json(path, payload)
+    stale_summary = run_dir / "candidate_summary.json"
+    if stale_summary.exists():
+        stale_summary.unlink()
+    return path
+
+
+def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
     sam = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json", {})
     risks = read_json_if_exists(run_dir / "sam3" / "sam_icon_text_risks.json", {})
     ocr = read_json_if_exists(run_dir / "ocr" / "text_spans.json", {})
@@ -1123,8 +1133,8 @@ def summarize_candidates(run_dir: Path) -> Path:
     arrow_candidates = (
         arrow_payload.get("candidates", []) if isinstance(arrow_payload.get("candidates"), list) else []
     )
-    payload = {
-        "schema": "happyfigure.edit.candidate_summary.v1",
+    return {
+        "schema": "happyfigure.edit.candidates.v1",
         "counts": {
             "sam_icons": len(sam_elements),
             "ocr_text_spans": len(spans),
@@ -1179,9 +1189,19 @@ def summarize_candidates(run_dir: Path) -> Path:
             "Arrow candidates use a mask-backed crop_nobg baseline; vector geometry is diagnostic/fallback evidence.",
         ],
     }
-    path = run_dir / "candidate_summary.json"
-    write_json(path, payload)
-    return path
+
+
+def candidate_summary_from_candidates(candidates: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": "happyfigure.edit.candidate_summary.v1",
+        "source": "candidates.json",
+        "counts": candidates.get("counts", {}),
+        "sam_icons": candidates.get("sam_icons", []),
+        "ocr_text_spans": candidates.get("ocr_text_spans", []),
+        "arrow_candidates": candidates.get("arrow_candidates", []),
+        "risk_items": candidates.get("risk_items", []),
+        "notes": candidates.get("notes", []),
+    }
 
 
 def reference_label(source_id: Any, prefix: str) -> str | None:
@@ -1335,7 +1355,7 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
     entries: list[dict[str, Any]] = []
     for rel_path in [
         "evidence.json",
-        "candidate_summary.json",
+        "candidates.json",
         "candidate_reference.png",
         "expert_response.json",
         "element_analysis.json",

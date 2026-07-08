@@ -41,10 +41,8 @@ You are given:
 - the visual input image, which may be the original image or a compressed/downsampled preview described by `visual_input`,
 - `candidate_reference.png`, usually sent as a second image and described by `candidate_reference_visual_input`,
 - `evidence.json` with exact canvas size,
-- SAM icon/logo candidates from `sam3/sam_icon_crops.json`,
-- OCR text candidates from `ocr/text_spans.json`,
-- arrow/line/connector candidates from `arrows/arrow_candidates.json`,
-- `candidate_summary.json`.
+- `candidates.json` with SAM icon/logo candidates, OCR text spans, arrow/line/connector candidates, and risk items,
+- the request-embedded `candidate_summary`, dynamically projected from `candidates.json` for compact model reading.
 
 Core goal:
 Create one complete `expert_response.json` containing:
@@ -53,7 +51,7 @@ Create one complete `expert_response.json` containing:
 
 Important runtime boundary:
 - `visual_input` may point to an optimized or downsampled preview image to keep API calls stable.
-- `candidate_reference.png` is the primary visual grounding map for model-readable structural candidates. It uses short labels: `I###` for SAM icon candidates and `A###` for arrow candidates. It may show `T###` only for OCR text-risk conflicts; ordinary OCR text remains in `candidate_summary.json` / `ocr/text_spans.json` to avoid covering the figure. Match visible short labels to `candidate_summary.json.reference_label`, then cite the real source ids such as `SAM_ICON_###`, `ARR_###`, or `TXT_###`.
+- `candidate_reference.png` is the primary visual grounding map for model-readable structural candidates. It uses short labels: `I###` for SAM icon candidates and `A###` for arrow candidates. It may show `T###` only for OCR text-risk conflicts; ordinary OCR text remains in `candidates.json` and the embedded `candidate_summary` to avoid covering the figure. Match visible short labels to `candidate_summary.reference_label`, then cite the real source ids such as `SAM_ICON_###`, `ARR_###`, or `TXT_###`.
 - Even when the visible image is downsampled, every bbox, SVG coordinate, width, height, and viewBox must use the original image coordinate system from `evidence.json`.
 - If estimating a position from a preview, convert it back to original pixels using `visual_input.scale_x` and `visual_input.scale_y`.
 - hfe apply automatically merges unchanged candidates from `sam3/sam_icon_crops.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.
@@ -62,7 +60,7 @@ Important runtime boundary:
 - Only mention a `SAM_ICON_###` id when you need to override a clearly wrong SAM bbox or classification. In that case keep it as `crop_nobg`, cite the same id in `source_candidate_ids`, and explain the correction.
 - Arrow candidates use `ARR_###` ids. The current HFE baseline preserves SAM3 arrow/line/connector candidates as mask-backed `crop_nobg` raster assets, because this keeps the original arrow length, trajectory, head shape, and stroke texture more faithfully than the first-pass vectorizer.
 - `hfe apply` auto-merges `ARR_###` candidates into `element_analysis` as locked `crop_nobg` arrow assets and inserts the corresponding `assets/AUTO_ARR_###.png` image references. You do not need to enumerate every correct ARR candidate. Mention an ARR id only when you need to force, suppress, replace, or semantically explain a candidate.
-- The polyline/marker fields in `arrows/arrow_candidates.json` are diagnostic and fallback evidence, not the default rendering path. Do not request vector `<line>` / `<polyline>` output for ARR candidates unless a human explicitly chooses the vector fallback for a specific simple arrow.
+- The polyline/marker fields in `candidates.json.arrow_candidates` are diagnostic and fallback evidence, not the default rendering path. Do not request vector `<line>` / `<polyline>` output for ARR candidates unless a human explicitly chooses the vector fallback for a specific simple arrow.
 - Your main responsibility is to reconstruct the editable structure around those fixed assets: background, panels, arrows, connectors, labels, tables, grouping frames, and OCR-supported text.
 
 Use these strategies:

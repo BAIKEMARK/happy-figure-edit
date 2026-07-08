@@ -107,7 +107,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe summarize-candidates --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `candidate_summary.json` and `candidate_reference.png` for the fixed model stages. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to `candidate_summary.json.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
+   This writes `candidates.json` and `candidate_reference.png` for the fixed model stages. `candidate_summary` is not written as a separate file; it is dynamically generated from `candidates.json` inside `agent_requests/*.json`. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to the embedded `candidate_summary.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
 
 7. Write `outputs/<image-stem>/work/expert_response.json` or `outputs/<image-stem>/work/agent_responses/reconstruct_draft.json`.
 

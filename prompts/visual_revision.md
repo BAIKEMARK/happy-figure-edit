@@ -10,8 +10,7 @@ You are given:
 - `quality_summary.txt`,
 - `quality_report.json`,
 - current `expert_response.json`,
-- candidate summary and OCR/SAM evidence.
-- arrow candidates from `arrows/arrow_candidates.json` when available.
+- `candidates.json` and request-embedded `candidate_summary` evidence.
 
 Your task:
 Decide whether the current reconstruction needs revision.

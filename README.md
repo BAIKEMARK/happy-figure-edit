@@ -97,8 +97,8 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
 5. 运行 `hfe detect-text`，生成 `ocr/text_spans.json` 作为整图 OCR 文本候选证据层。
 6. 运行 `hfe detect-arrows`，生成 `arrows/arrow_candidates.json` 和 mask artifacts 作为箭头/连接线候选证据层。
-7. 运行 `hfe summarize-candidates`，生成 `candidate_summary.json` 和模型用主参考图 `candidate_reference.png`。
-8. 由 agent/VLM 结合原图、`candidate_reference.png`、SAM3 候选、OCR 候选和箭头候选拆解元素，写入 `expert_response.json`。
+7. 运行 `hfe summarize-candidates`，生成统一候选总表 `candidates.json` 和模型用主参考图 `candidate_reference.png`。
+8. 由 agent/VLM 结合原图、`candidate_reference.png`、`candidates.json` 和请求内动态生成的 candidate summary 拆解元素，写入 `expert_response.json`。
 9. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` / `ARR_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
 10. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
 11. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
@@ -147,7 +147,7 @@ hfe run \
 hfe run --image /path/to/input.png --agent-mode api --until summarize-candidates
 ```
 
-这会在 `outputs/<image-stem>/work` 里生成 `run_manifest.json`、`artifacts_index.json`、`candidate_summary.json`，模型调用会额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
+这会在 `outputs/<image-stem>/work` 里生成 `run_manifest.json`、`artifacts_index.json`、`candidates.json` 和 `candidate_reference.png`。模型请求会从 `candidates.json` 动态生成嵌入式 candidate summary，并额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
 
 准备运行目录:
 
@@ -215,9 +215,9 @@ hfe detect-arrows --run-dir outputs/example/work --prompts arrow,line,connector
 hfe summarize-candidates --run-dir outputs/example/work
 ```
 
-这一步会生成 `candidate_summary.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 JSON 里，避免遮挡原图。
+这一步会生成 `candidates.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 `candidates.json` 里，避免遮挡原图。`candidate_summary` 不再作为独立文件落盘，而是在写 `agent_requests/reconstruct_draft.json` 时从 `candidates.json` 动态生成。
 
-然后由 agent 根据原图、`candidate_reference.png`、`candidate_summary.json` 和 `prompts/reconstruct_draft.md` 写:
+然后由 agent 根据原图、`candidate_reference.png`、`candidates.json`、请求内嵌 candidate summary 和 `prompts/reconstruct_draft.md` 写:
 
 ```text
 outputs/example/work/expert_response.json
@@ -234,7 +234,8 @@ hfe apply \
 成功后重点看这些文件:
 
 - `outputs/example/work/output.svg`: 可编辑 SVG。
-- `outputs/example/work/candidate_reference.png`: 模型用候选参考主图，短标签 `I###` / `A###` 对应 `candidate_summary.json` 的 `reference_label`；普通 OCR 文本不画在图上。
+- `outputs/example/work/candidates.json`: SAM/OCR/箭头候选总表；模型请求里的 candidate summary 从它动态生成。
+- `outputs/example/work/candidate_reference.png`: 模型用候选参考主图，短标签 `I###` / `A###` 对应请求内 candidate summary 的 `reference_label`；普通 OCR 文本不画在图上。
 - `outputs/example/work/element_overlay.png`: 元素框叠加图。
 - `outputs/example/work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
 - `outputs/example/work/ocr/text_spans.json`: RapidOCR 整图文本候选，供 `source_candidate_ids` 引用。
