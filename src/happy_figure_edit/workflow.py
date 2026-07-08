@@ -559,21 +559,16 @@ def normalize_element_analysis_shape(value: Any, width: int, height: int) -> Any
 
 def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
     path = out_dir / "sam3" / "sam_icon_crops.json"
-    if not path.is_file():
+    sam_elements = read_sam_icon_candidates(out_dir)
+    if sam_elements is None:
         raise FileNotFoundError(
             "apply-response requires SAM3 icon detection results before expert reconstruction: "
-            f"missing {path.relative_to(out_dir)}. Run `hfe segment-icons --run-dir <run-dir> "
-            f"--prompts icon` first."
+            "missing candidates.json sam_icons. Run `hfe segment-icons --run-dir <run-dir> "
+            "--prompts icon` and `hfe summarize-candidates --run-dir <run-dir>` first."
         )
-    payload = read_json(path)
-    if payload.get("schema") != "happyfigure.edit.sam3_icon_crops.v1":
-        raise ValueError(f"Unexpected SAM3 icon crops schema: {payload.get('schema')!r}")
     elements = analysis.get("elements")
     if not isinstance(elements, list):
         raise ValueError("element_analysis.elements must be a list before SAM3 icon merge")
-    sam_elements = payload.get("elements")
-    if not isinstance(sam_elements, list):
-        raise ValueError("sam_icon_crops.json elements must be a list")
     text_risks = read_sam3_icon_text_risks(out_dir)
     sam_by_id: dict[str, dict[str, Any]] = {}
     for index, element in enumerate(sam_elements):
@@ -623,10 +618,48 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
             if merged:
-                notes.append(f"Merged {merged} SAM3 icon crop candidates from {path.relative_to(out_dir)}.")
+                notes.append("Merged {count} SAM3 icon crop candidate(s) from candidates.json.".format(count=merged))
             if reviewed_overrides:
                 notes.append(f"Applied {reviewed_overrides} AI/VLM-reviewed SAM3 bbox override(s).")
     return merged
+
+
+def read_sam_icon_candidates(out_dir: Path) -> list[dict[str, Any]] | None:
+    candidate_rows = read_candidates_section(out_dir, "sam_icons")
+    if candidate_rows is not None:
+        return candidate_rows
+    path = out_dir / "sam3" / "sam_icon_crops.json"
+    if not path.is_file():
+        return None
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.sam3_icon_crops.v1":
+        raise ValueError(f"Unexpected SAM3 icon crops schema: {payload.get('schema')!r}")
+    rows = payload.get("elements")
+    if not isinstance(rows, list):
+        raise ValueError("sam_icon_crops.json elements must be a list")
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def read_candidates_section(out_dir: Path, key: str) -> list[dict[str, Any]] | None:
+    path = out_dir / "candidates.json"
+    if not path.is_file():
+        return None
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.candidates.v1":
+        raise ValueError(f"Unexpected candidates schema: {payload.get('schema')!r}")
+    rows = payload.get(key)
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def keyed_candidate_rows(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        row_id = row.get(key)
+        if isinstance(row_id, str) and row_id:
+            result[row_id] = row
+    return result
 
 
 def apply_sam3_metadata_to_existing_element(
@@ -665,6 +698,14 @@ def apply_sam3_metadata_to_existing_element(
 
 
 def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
+    candidate_rows = read_candidates_section(out_dir, "risk_items")
+    if candidate_rows is not None:
+        risks: dict[str, dict[str, Any]] = {}
+        for row in candidate_rows:
+            box_id = row.get("box_id")
+            if isinstance(box_id, str) and box_id:
+                risks[box_id] = row
+        return risks
     path = out_dir / "sam3" / "sam_icon_text_risks.json"
     if not path.is_file():
         return {}
@@ -748,7 +789,7 @@ def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: di
     if merged:
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
-            notes.append(f"Auto-merged {merged} SAM3 arrow candidate(s) from arrows/arrow_candidates.json.")
+            notes.append(f"Auto-merged {merged} SAM3 arrow candidate(s) from candidates.json.")
     return merged
 
 
@@ -776,7 +817,7 @@ def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
         path,
         {
             "schema": "happyfigure.edit.arrow_draw_plan.v1",
-            "source": "arrows/arrow_candidates.json",
+            "source": "candidates.json",
             "policy": "draw_every_sam3_arrow_candidate; preserve original arrow trajectory with SAM-mask-backed crop_nobg assets",
             "candidates": rows,
         },
@@ -840,13 +881,12 @@ def validate_ocr_text_references(out_dir: Path, analysis: dict[str, Any]) -> Non
     referenced = sorted(ocr_text_candidate_ids_from_analysis(analysis))
     if not referenced:
         return
-    path = out_dir / "ocr" / "text_spans.json"
-    if not path.is_file():
-        raise FileNotFoundError(
-            "expert response references OCR text candidates, but ocr/text_spans.json is missing. "
-            "Run `hfe detect-text --run-dir <run-dir>` before apply."
-        )
     spans = read_ocr_text_spans(out_dir)
+    if not spans:
+        raise FileNotFoundError(
+            "expert response references OCR text candidates, but candidates.json has no OCR text spans. "
+            "Run `hfe detect-text --run-dir <run-dir>` and `hfe summarize-candidates --run-dir <run-dir>` before apply."
+        )
     missing = [text_id for text_id in referenced if text_id not in spans]
     if missing:
         raise ValueError(f"Unknown OCR text candidate reference(s): {', '.join(missing)}")
@@ -856,19 +896,21 @@ def validate_arrow_candidate_references(out_dir: Path, analysis: dict[str, Any])
     referenced = sorted(arrow_candidate_ids_from_analysis(analysis))
     if not referenced:
         return
-    path = out_dir / "arrows" / "arrow_candidates.json"
-    if not path.is_file():
-        raise FileNotFoundError(
-            "expert response references arrow candidates, but arrows/arrow_candidates.json is missing. "
-            "Run `hfe detect-arrows --run-dir <run-dir>` before apply."
-        )
     candidates = read_arrow_candidates(out_dir)
+    if not candidates:
+        raise FileNotFoundError(
+            "expert response references arrow candidates, but candidates.json has no arrow candidates. "
+            "Run `hfe detect-arrows --run-dir <run-dir>` and `hfe summarize-candidates --run-dir <run-dir>` before apply."
+        )
     missing = [arrow_id for arrow_id in referenced if arrow_id not in candidates]
     if missing:
         raise ValueError(f"Unknown arrow candidate reference(s): {', '.join(missing)}")
 
 
 def read_arrow_candidates(out_dir: Path) -> dict[str, dict[str, Any]]:
+    candidate_rows = read_candidates_section(out_dir, "arrow_candidates")
+    if candidate_rows is not None:
+        return keyed_candidate_rows(candidate_rows, "arrow_id")
     path = out_dir / "arrows" / "arrow_candidates.json"
     if not path.is_file():
         return {}
@@ -890,6 +932,9 @@ def read_arrow_candidates(out_dir: Path) -> dict[str, dict[str, Any]]:
 
 
 def read_ocr_text_spans(out_dir: Path) -> dict[str, dict[str, Any]]:
+    candidate_rows = read_candidates_section(out_dir, "ocr_text_spans")
+    if candidate_rows is not None:
+        return keyed_candidate_rows(candidate_rows, "text_id")
     path = out_dir / "ocr" / "text_spans.json"
     if not path.is_file():
         return {}
@@ -2036,7 +2081,7 @@ def build_arrow_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, Any
             )
     return {
         "schema": "happyfigure.edit.arrow_review.v1",
-        "source": "arrows/arrow_candidates.json",
+        "source": "candidates.json",
         "candidate_count": len(candidates),
         "referenced_arrow_count": len(referenced),
         "unreferenced_high_confidence": unreferenced,
@@ -2133,7 +2178,7 @@ def build_ocr_text_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, 
                 break
     return {
         "schema": "happyfigure.edit.ocr_text_review.v1",
-        "source": "ocr/text_spans.json" if spans else None,
+        "source": "candidates.json" if spans else None,
         "span_count": len(spans),
         "referenced_span_count": len(referenced_ids),
         "suppressed_from_label_review_count": sum(

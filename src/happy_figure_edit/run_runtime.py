@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.error
@@ -148,7 +149,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
     if stop_at(options, "prepare"):
         return stop_result(run_dir, manifest, "prepare")
 
-    if not (options.resume and (run_dir / "sam3" / "sam_icon_crops.json").is_file()):
+    if not (options.resume and candidate_stage_exists(run_dir, "sam_icons", run_dir / "sam3" / "sam_icon_crops.json")):
         log_progress("segment-icons: running SAM3 icon detection")
         hooks.segment_icons(run_dir)
         record_stage(run_dir, manifest, "segment-icons", "complete")
@@ -158,7 +159,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
     if stop_at(options, "segment-icons"):
         return stop_result(run_dir, manifest, "segment-icons")
 
-    if not (options.resume and (run_dir / "ocr" / "text_spans.json").is_file()):
+    if not (options.resume and candidate_stage_exists(run_dir, "ocr_text_spans", run_dir / "ocr" / "text_spans.json")):
         log_progress("detect-text: running OCR text candidate detection")
         hooks.detect_text(run_dir)
         record_stage(run_dir, manifest, "detect-text", "complete")
@@ -168,7 +169,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
     if stop_at(options, "detect-text"):
         return stop_result(run_dir, manifest, "detect-text")
 
-    if not (options.resume and (run_dir / "arrows" / "arrow_candidates.json").is_file()):
+    if not (options.resume and candidate_stage_exists(run_dir, "arrow_candidates", run_dir / "arrows" / "arrow_candidates.json")):
         log_progress("detect-arrows: running SAM3 arrow/line/connector detection")
         hooks.detect_arrows(run_dir)
         record_stage(run_dir, manifest, "detect-arrows", "complete")
@@ -585,7 +586,7 @@ def runtime_contract(stage: str) -> dict[str, Any]:
                 "arrow_candidates_auto_merged_as_masked_assets_by_apply": True,
                 "model_output_scope": (
                     "Do not enumerate unchanged SAM_ICON candidates in element_analysis or SVG. "
-                    "hfe apply automatically merges sam3/sam_icon_crops.json as locked crop_nobg assets. "
+                    "hfe apply automatically merges candidates.json sam_icons as locked crop_nobg assets. "
                     "hfe apply also auto-merges ARR arrow candidates as locked mask-backed crop_nobg assets. "
                     "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification; "
                     "only mention an ARR id if you need to force, remove, or correct a candidate."
@@ -1112,6 +1113,15 @@ def load_model_response(path: Path) -> dict[str, Any]:
     return payload
 
 
+def candidate_stage_exists(run_dir: Path, key: str, legacy_path: Path) -> bool:
+    candidates_path = run_dir / "candidates.json"
+    if candidates_path.is_file():
+        payload = read_json(candidates_path)
+        rows = payload.get(key)
+        return isinstance(rows, list)
+    return legacy_path.is_file()
+
+
 def summarize_candidates(run_dir: Path) -> Path:
     payload = build_candidates_payload(run_dir)
     path = run_dir / "candidates.json"
@@ -1119,10 +1129,22 @@ def summarize_candidates(run_dir: Path) -> Path:
     stale_summary = run_dir / "candidate_summary.json"
     if stale_summary.exists():
         stale_summary.unlink()
+    remove_merged_candidate_artifacts(run_dir)
     return path
 
 
 def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
+    existing = run_dir / "candidates.json"
+    legacy_inputs = [
+        run_dir / "sam3" / "sam_icon_crops.json",
+        run_dir / "sam3" / "sam_icon_text_risks.json",
+        run_dir / "ocr" / "text_spans.json",
+        run_dir / "arrows" / "arrow_candidates.json",
+    ]
+    if existing.is_file() and not any(path.is_file() for path in legacy_inputs):
+        payload = read_json(existing)
+        if payload.get("schema") == "happyfigure.edit.candidates.v1":
+            return payload
     sam = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json", {})
     risks = read_json_if_exists(run_dir / "sam3" / "sam_icon_text_risks.json", {})
     ocr = read_json_if_exists(run_dir / "ocr" / "text_spans.json", {})
@@ -1143,10 +1165,8 @@ def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
         },
         "sam_icons": [
             {
-                "box_id": row.get("box_id"),
+                **row,
                 "reference_label": reference_label(row.get("box_id"), "I"),
-                "bbox": row.get("bbox"),
-                "score": row.get("score"),
                 "asset_strategy": row.get("asset_strategy", "crop_nobg"),
             }
             for row in sam_elements
@@ -1154,31 +1174,14 @@ def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
         ],
         "ocr_text_spans": [
             {
-                "text_id": row.get("text_id"),
+                **row,
                 "reference_label": reference_label(row.get("text_id"), "T"),
-                "text": row.get("text"),
-                "bbox": row.get("bbox"),
-                "score": row.get("score"),
-                "role_hint": row.get("role_hint"),
-                "suppress_from_label_review": row.get("suppress_from_label_review"),
             }
             for row in spans
             if isinstance(row, dict)
         ],
         "arrow_candidates": [
-            {
-                "arrow_id": row.get("arrow_id"),
-                "reference_label": reference_label(row.get("arrow_id"), "A"),
-                "bbox": row.get("bbox"),
-                "score": row.get("score"),
-                "polyline": row.get("polyline"),
-                "marker_start": row.get("marker_start"),
-                "marker_end": row.get("marker_end"),
-                "stroke": row.get("stroke"),
-                "stroke_width": row.get("stroke_width"),
-                "vectorization_status": row.get("vectorization_status"),
-                "confidence": row.get("confidence"),
-            }
+            normalized_arrow_candidate(row)
             for row in arrow_candidates
             if isinstance(row, dict)
         ],
@@ -1189,6 +1192,35 @@ def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
             "Arrow candidates use a mask-backed crop_nobg baseline; vector geometry is diagnostic/fallback evidence.",
         ],
     }
+
+
+def normalized_arrow_candidate(row: dict[str, Any]) -> dict[str, Any]:
+    candidate = dict(row)
+    candidate["reference_label"] = reference_label(row.get("arrow_id"), "A")
+    if candidate.get("clean_mask_path"):
+        candidate.pop("mask_path", None)
+    return candidate
+
+
+def remove_merged_candidate_artifacts(run_dir: Path) -> None:
+    for rel_path in [
+        "sam3/sam_icon_crops.json",
+        "sam3/sam_icon_text_risks.json",
+        "sam3/sam_regions.json",
+        "ocr/text_spans.json",
+        "arrows/arrow_candidates.json",
+        "arrows/arrow_regions.json",
+    ]:
+        path = run_dir / rel_path
+        if path.exists():
+            path.unlink()
+    raw_mask_dir = run_dir / "arrows" / "masks"
+    if raw_mask_dir.exists():
+        shutil.rmtree(raw_mask_dir)
+    for rel_dir in ["sam3", "ocr"]:
+        path = run_dir / rel_dir
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
 
 
 def candidate_summary_from_candidates(candidates: dict[str, Any]) -> dict[str, Any]:

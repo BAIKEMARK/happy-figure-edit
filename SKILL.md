@@ -83,7 +83,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe segment-icons --run-dir outputs/<image-stem>/work --prompts icon
    ```
 
-   `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. `sam3/sam_icon_text_risks.json` records OCR text-boundary hints around icon boxes. Missing `sam_icon_crops.json` is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write an empty `sam_icon_crops.json` or continue to `hfe apply`.
+   This produces SAM icon candidates that are folded into `candidates.json` by `hfe summarize-candidates`. Missing SAM3 detection is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write empty candidate JSON or continue to `hfe apply`.
 
 4. Run full-image OCR text candidate detection:
 
@@ -91,7 +91,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-text --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `ocr/text_spans.json`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
+   This produces OCR text spans that are folded into `candidates.json` by `hfe summarize-candidates`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
 
 5. Run arrow/line/connector candidate detection:
 
@@ -99,7 +99,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-arrows --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `arrows/arrow_candidates.json` and mask artifacts. Default SAM3 prompt threshold is `0.40`. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
+   This produces arrow candidates and mask artifacts. Default SAM3 prompt threshold is `0.40`. `hfe summarize-candidates` folds candidate metadata into `candidates.json` and keeps only required clean mask assets. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
 
 6. Summarize deterministic candidates:
 
@@ -117,7 +117,7 @@ The manual sequence below remains the debugging path and is also the contract th
    - Small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, miniature diagrams, and complex local graphics should normally be raster `crop` / `crop_nobg` assets.
    - Use SVG only for broad structure: text, panels, arrows, connectors, borders, table lines, and simple primitive geometry.
    - Do not redraw recognized SAM3 icon candidates as SVG. If SAM3 missed an icon, add it as `crop` or `crop_nobg`; do not convert missed icons to `svg_self_draw`.
-   - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
+   - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `candidates.json`.
    - Use `source_candidate_ids: ["ARR_###"]` only when an arrow/connector candidate needs explicit intervention. The default path is automatic masked `crop_nobg` asset insertion by `hfe apply`; vector line/polyline output is a fallback, not the baseline.
    - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 

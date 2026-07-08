@@ -54,7 +54,7 @@ Important runtime boundary:
 - `candidate_reference.png` is the primary visual grounding map for model-readable structural candidates. It uses short labels: `I###` for SAM icon candidates and `A###` for arrow candidates. It may show `T###` only for OCR text-risk conflicts; ordinary OCR text remains in `candidates.json` and the embedded `candidate_summary` to avoid covering the figure. Match visible short labels to `candidate_summary.reference_label`, then cite the real source ids such as `SAM_ICON_###`, `ARR_###`, or `TXT_###`.
 - Even when the visible image is downsampled, every bbox, SVG coordinate, width, height, and viewBox must use the original image coordinate system from `evidence.json`.
 - If estimating a position from a preview, convert it back to original pixels using `visual_input.scale_x` and `visual_input.scale_y`.
-- hfe apply automatically merges unchanged candidates from `sam3/sam_icon_crops.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.
+- hfe apply automatically merges unchanged SAM icon candidates from `candidates.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.
 - Do not enumerate unchanged SAM_ICON candidates in `element_analysis` or in the SVG.
 - Do not add `<image href="assets/SAM_ICON_###.png">` for unchanged SAM icons; hfe apply inserts those raster references.
 - Only mention a `SAM_ICON_###` id when you need to override a clearly wrong SAM bbox or classification. In that case keep it as `crop_nobg`, cite the same id in `source_candidate_ids`, and explain the correction.

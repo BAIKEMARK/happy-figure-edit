@@ -48,8 +48,11 @@ def draw_icon_candidates(
     font: ImageFont.ImageFont,
     line_width: int,
 ) -> int:
-    payload = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json")
-    elements = payload.get("elements", []) if isinstance(payload.get("elements"), list) else []
+    payload = read_json_if_exists(run_dir / "candidates.json")
+    elements = payload.get("sam_icons", []) if isinstance(payload.get("sam_icons"), list) else []
+    if not elements:
+        payload = read_json_if_exists(run_dir / "sam3" / "sam_icon_crops.json")
+        elements = payload.get("elements", []) if isinstance(payload.get("elements"), list) else []
     count = 0
     for row in elements:
         if not isinstance(row, dict):
@@ -70,8 +73,11 @@ def draw_arrow_candidates(
     font: ImageFont.ImageFont,
     line_width: int,
 ) -> int:
-    payload = read_json_if_exists(run_dir / "arrows" / "arrow_candidates.json")
-    candidates = payload.get("candidates", []) if isinstance(payload.get("candidates"), list) else []
+    payload = read_json_if_exists(run_dir / "candidates.json")
+    candidates = payload.get("arrow_candidates", []) if isinstance(payload.get("arrow_candidates"), list) else []
+    if not candidates:
+        payload = read_json_if_exists(run_dir / "arrows" / "arrow_candidates.json")
+        candidates = payload.get("candidates", []) if isinstance(payload.get("candidates"), list) else []
     count = 0
     for row in candidates:
         if not isinstance(row, dict):
@@ -95,8 +101,11 @@ def draw_text_candidates(
     font: ImageFont.ImageFont,
     line_width: int,
 ) -> int:
-    payload = read_json_if_exists(run_dir / "ocr" / "text_spans.json")
-    spans = payload.get("spans", []) if isinstance(payload.get("spans"), list) else []
+    payload = read_json_if_exists(run_dir / "candidates.json")
+    spans = payload.get("ocr_text_spans", []) if isinstance(payload.get("ocr_text_spans"), list) else []
+    if not spans:
+        payload = read_json_if_exists(run_dir / "ocr" / "text_spans.json")
+        spans = payload.get("spans", []) if isinstance(payload.get("spans"), list) else []
     count = 0
     for row in spans:
         if not isinstance(row, dict):

@@ -283,7 +283,6 @@ def _print_status(run_dir: Path) -> int:
             "output_pptx": (run_dir / "output.pptx").is_file(),
             "quality_report": (run_dir / "quality_report.json").is_file(),
             "element_overlay": (run_dir / "element_overlay.png").is_file(),
-            "ocr_text_spans": (run_dir / "ocr" / "text_spans.json").is_file(),
             "candidates": (run_dir / "candidates.json").is_file(),
             "candidate_reference": (run_dir / "candidate_reference.png").is_file(),
         },

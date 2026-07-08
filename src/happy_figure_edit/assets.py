@@ -131,6 +131,9 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
 
 
 def read_arrow_candidates(out_dir: Path) -> dict[str, dict[str, Any]]:
+    candidate_rows = read_candidates_section(out_dir, "arrow_candidates")
+    if candidate_rows is not None:
+        return keyed_rows(candidate_rows, "arrow_id")
     path = out_dir / "arrows" / "arrow_candidates.json"
     if not path.is_file():
         return {}
@@ -235,6 +238,13 @@ def repair_arrow_alpha_inside_mask(foreground: Any, mask: Any) -> Any:
 
 
 def read_text_cleanup_spans(out_dir: Path) -> list[dict[str, Any]]:
+    candidate_rows = read_candidates_section(out_dir, "ocr_text_spans")
+    if candidate_rows is not None:
+        return [
+            span
+            for span in candidate_rows
+            if isinstance(span, dict) and span.get("role_hint") == "icon_boundary_text_conflict"
+        ]
     path = out_dir / "ocr" / "text_spans.json"
     if not path.is_file():
         return []
@@ -249,6 +259,28 @@ def read_text_cleanup_spans(out_dir: Path) -> list[dict[str, Any]]:
         for span in spans
         if isinstance(span, dict) and span.get("role_hint") == "icon_boundary_text_conflict"
     ]
+
+
+def read_candidates_section(out_dir: Path, key: str) -> list[dict[str, Any]] | None:
+    path = out_dir / "candidates.json"
+    if not path.is_file():
+        return None
+    payload = read_json(path)
+    if payload.get("schema") != "happyfigure.edit.candidates.v1":
+        return None
+    rows = payload.get(key)
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def keyed_rows(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        row_id = row.get(key)
+        if isinstance(row_id, str) and row_id:
+            result[row_id] = row
+    return result
 
 
 def text_cleanup_items_for_element(

@@ -2926,7 +2926,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in [
             "agent_requests/*.json` is the authoritative model request package",
-            "sam_icon_text_risks.json",
+            "candidates.json",
             "Text inside icon/logo bboxes",
             "raster `crop` / `crop_nobg` assets",
             "Asset Review only as debugging for non-SAM3 crop assets",
@@ -2955,8 +2955,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
     def test_readme_quick_workflow_uses_sam3_ocr_hint_and_optional_asset_review(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("必须运行 SAM3", readme)
-        self.assertIn("sam3/sam_icon_crops.json", readme)
-        self.assertIn("sam3/sam_icon_text_risks.json", readme)
+        self.assertIn("candidates.json", readme)
+        self.assertIn("清理已合并的中间 JSON", readme)
         self.assertIn("合并并锁定 SAM3 icon 候选", readme)
         self.assertIn("hfe asset-review` 只作为非 SAM3 crop 的可选调试工具", readme)
         self.assertIn("SAM3 icon 默认保留", readme)
