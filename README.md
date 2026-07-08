@@ -119,12 +119,14 @@ HFE_RECONSTRUCT_MODEL=gpt-5.5
 HFE_REVISION_MODEL=gpt-5.5
 HFE_MODEL_REASONING_EFFORT=high
 HFE_API_TIMEOUT_SECONDS=180
-HFE_API_MAX_RETRIES=2
+HFE_API_MAX_RETRIES=0
 HFE_API_RETRY_BACKOFF_SECONDS=2
 HFE_STRICT_RESPONSE_SCHEMA=true
 ```
 
 `HFE_STRICT_RESPONSE_SCHEMA=true` 会在 Responses API 请求里优先启用 JSON schema 结构化输出，减少模型省略 `element_analysis.schema` / `canvas` / `review` 这类必填字段的概率。如果某个中转站不支持 structured outputs，CLI 会自动去掉 strict schema 重试一次普通 JSON 请求；写入 `expert_response.json` 前仍会做本地 schema 预校验。也可以手动设为 `false`，直接跳过 strict schema。
+
+`HFE_API_MAX_RETRIES` 建议保持 `0`。HFE 的单次多模态请求可能非常大，HTTP/provider/model/空 SSE/timeout 这类错误可能已经被上游计费，CLI 不会自动重放；只有 DNS/连接启动这类请求大概率没到服务端的网络错误才会按该值重试，并会在终端打印 retry 提示。
 
 然后运行:
 

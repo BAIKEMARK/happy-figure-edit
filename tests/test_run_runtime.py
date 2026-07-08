@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 from PIL import Image
@@ -697,7 +698,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIn("text", bodies[0])
             self.assertNotIn("text", bodies[1])
 
-    def test_openai_request_retries_transient_model_capacity_errors(self) -> None:
+    def test_openai_request_does_not_retry_provider_side_model_errors(self) -> None:
         from happy_figure_edit import run_runtime
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -717,26 +718,101 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             def flaky_http(url: str, body: dict, headers: dict) -> dict:
                 del url, body, headers
                 attempts.append(1)
-                if len(attempts) < 3:
-                    raise RuntimeError("OpenAI Responses API failed: HTTP 500: model capacity reached")
-                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+                raise RuntimeError("OpenAI Responses API failed: HTTP 500: model capacity reached")
 
-            response = run_runtime.call_openai(
-                {
-                    "model": "gpt-5.5",
-                    "api_base_url": "https://anyrouter.top",
-                    "max_retries": 2,
-                    "retry_backoff_seconds": 0,
-                },
+            with self.assertRaisesRegex(RuntimeError, "model capacity"):
+                run_runtime.call_openai(
+                    {
+                        "model": "gpt-5.5",
+                        "api_base_url": "https://anyrouter.top",
+                        "max_retries": 2,
+                        "retry_backoff_seconds": 0,
+                        "strict_response_schema": False,
+                    },
+                    request,
+                    http_post_json=flaky_http,
+                    api_key="sk-test",
+                )
+
+            self.assertEqual(len(attempts), 1)
+
+    def test_openai_request_does_not_retry_empty_sse_stream_errors(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
                 request,
-                http_post_json=flaky_http,
-                api_key="sk-test",
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
             )
+            attempts: list[int] = []
 
-            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
-            self.assertEqual(len(attempts), 3)
+            def flaky_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
 
-    def test_openai_request_retries_empty_sse_stream_errors(self) -> None:
+            with self.assertRaisesRegex(RuntimeError, "stream did not contain"):
+                run_runtime.call_openai(
+                    {
+                        "model": "gpt-5.5",
+                        "api_base_url": "https://anyrouter.top",
+                        "max_retries": 2,
+                        "retry_backoff_seconds": 0,
+                        "strict_response_schema": False,
+                    },
+                    request,
+                    http_post_json=flaky_http,
+                    api_key="sk-test",
+                )
+
+            self.assertEqual(len(attempts), 1)
+
+    def test_openai_request_does_not_retry_provider_error_payloads(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            attempts: list[int] = []
+
+            def flaky_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                attempts.append(1)
+                return {"error": {"type": "upstream_error", "message": "524: A timeout occurred"}}
+
+            with self.assertRaisesRegex(RuntimeError, "upstream_error.*524"):
+                run_runtime.call_openai(
+                    {
+                        "model": "gpt-5.5",
+                        "api_base_url": "https://anyrouter.top",
+                        "max_retries": 2,
+                        "retry_backoff_seconds": 0,
+                        "strict_response_schema": False,
+                    },
+                    request,
+                    http_post_json=flaky_http,
+                    api_key="sk-test",
+                )
+
+            self.assertEqual(len(attempts), 1)
+
+    def test_openai_request_retries_network_setup_errors_only(self) -> None:
         from happy_figure_edit import run_runtime
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -757,7 +833,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
                 del url, body, headers
                 attempts.append(1)
                 if len(attempts) < 2:
-                    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+                    raise urllib.error.URLError("temporary failure in name resolution")
                 return {"output_text": json.dumps(minimal_expert_response(80, 60))}
 
             response = run_runtime.call_openai(
@@ -766,6 +842,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
                     "api_base_url": "https://anyrouter.top",
                     "max_retries": 1,
                     "retry_backoff_seconds": 0,
+                    "strict_response_schema": False,
                 },
                 request,
                 http_post_json=flaky_http,
@@ -774,45 +851,6 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
             self.assertEqual(len(attempts), 2)
-
-    def test_openai_request_retries_transient_provider_error_payloads(self) -> None:
-        from happy_figure_edit import run_runtime
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = root / "request.json"
-            write_json(
-                request,
-                {
-                    "schema": "happyfigure.edit.agent_request.v1",
-                    "stage": "reconstruct_draft",
-                    "prompt": "Return JSON only.",
-                    "artifacts": {},
-                },
-            )
-            attempts: list[int] = []
-
-            def flaky_http(url: str, body: dict, headers: dict) -> dict:
-                del url, body, headers
-                attempts.append(1)
-                if len(attempts) < 3:
-                    return {"error": {"type": "upstream_error", "message": "524: A timeout occurred"}}
-                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
-
-            response = run_runtime.call_openai(
-                {
-                    "model": "gpt-5.5",
-                    "api_base_url": "https://anyrouter.top",
-                    "max_retries": 2,
-                    "retry_backoff_seconds": 0,
-                },
-                request,
-                http_post_json=flaky_http,
-                api_key="sk-test",
-            )
-
-            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
-            self.assertEqual(len(attempts), 3)
 
     def test_openai_provider_error_payload_reports_root_cause(self) -> None:
         from happy_figure_edit import run_runtime

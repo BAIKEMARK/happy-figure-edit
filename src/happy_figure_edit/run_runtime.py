@@ -751,6 +751,11 @@ def call_with_retries(
             if attempt >= max_retries or not is_transient_api_error(exc):
                 raise
             delay = retry_backoff_seconds * (2**attempt)
+            print(
+                f"[hfe api] retrying request after network setup error "
+                f"({attempt + 1}/{max_retries}): {exc}",
+                file=sys.stderr,
+            )
             if delay > 0:
                 time.sleep(delay)
             attempt += 1
@@ -758,29 +763,18 @@ def call_with_retries(
 
 def is_transient_api_error(exc: Exception) -> bool:
     if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in {408, 409, 425, 429, 500, 502, 503, 504}
-    message = str(exc).lower()
-    transient_tokens = [
-        "http 408",
-        "http 409",
-        "http 425",
-        "http 429",
-        "http 500",
-        "http 502",
-        "http 503",
-        "http 504",
-        "timed out",
-        "timeout",
-        "temporarily",
-        "capacity",
-        "负载",
-        "稍后重试",
-        "get_channel_failed",
-        "upstream_error",
-        "524",
-        "stream did not contain a response payload",
+        return False
+    if not isinstance(exc, urllib.error.URLError):
+        return False
+    message = str(getattr(exc, "reason", exc)).lower()
+    retryable_network_setup_tokens = [
+        "temporary failure in name resolution",
+        "name or service not known",
+        "nodename nor servname",
+        "connection refused",
+        "network is unreachable",
     ]
-    return any(token in message for token in transient_tokens)
+    return any(token in message for token in retryable_network_setup_tokens)
 
 
 def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeout: float = 180.0) -> dict[str, Any]:
