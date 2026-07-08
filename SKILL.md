@@ -84,6 +84,7 @@ The manual sequence below remains the debugging path and is also the contract th
    ```
 
    This produces SAM icon candidates that are folded into `candidates.json` by `hfe summarize-candidates`. Missing SAM3 detection is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write empty candidate JSON or continue to `hfe apply`.
+   Missing `sam_icon_crops.json` is a hard compatibility signal for an incomplete SAM3 icon stage; rerun `hfe segment-icons` and `hfe summarize-candidates` instead of fabricating icon candidates.
 
 4. Run full-image OCR text candidate detection:
 
@@ -153,7 +154,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe package --run-dir outputs/<image-stem>/work --out-dir outputs/<image-stem>/delivery
    ```
 
-   This writes final `output.pptx`, keeps canonical `output.svg` unchanged, and copies only delivery files plus report dependencies.
+   This writes final `output.pptx`, keeps canonical `output.svg` in work unchanged, writes `output.figma.svg`, and keeps report dependencies under `delivery/report/`.
 
 ## Mainline Boundaries
 

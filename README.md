@@ -254,7 +254,7 @@ hfe apply \
 hfe package --run-dir outputs/example/work --out-dir outputs/example/delivery
 ```
 
-这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，并在 `delivery` 里生成 `report.html` 和 `report_details.txt`。工作流 JSON/debug 文件仍留在 `work`，不会生成内容相同的改名副本。
+这会让 `delivery` 根目录只保留最终用户需要的文件：`output.pptx`、`output.figma.svg`、`report.html`，以及 `report/` 目录。`report/` 内放 `report.html` 依赖的原图、overlay、rendered、diff 和 `report_details.txt`；`output.svg`、中间资产、workflow JSON/debug 文件不复制到 `delivery`。
 
 低层调试入口:
 

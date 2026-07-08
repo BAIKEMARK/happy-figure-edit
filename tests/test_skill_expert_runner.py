@@ -15,7 +15,8 @@ from pptx import Presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "run_expert_mvp.py"
-SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
+DOWNLOAD_SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
+SAMPLE = DOWNLOAD_SAMPLE if DOWNLOAD_SAMPLE.is_file() else ROOT.parent / "fixtures" / "attention__nano-banana-pro.png"
 
 
 def quality_summary_for(run_dir: Path) -> str:
@@ -1505,19 +1506,21 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            self.assertTrue((out_dir / "output.pptx").exists())
-            self.assertTrue((out_dir / "output.trace.json").exists())
+            self.assertFalse((out_dir / "output.pptx").exists())
+            self.assertFalse((out_dir / "output.trace.json").exists())
+            self.assertFalse((out_dir / "element_overlay.png").exists())
+            self.assertFalse((out_dir / "rendered.png").exists())
+            self.assertFalse((out_dir / "diff.png").exists())
 
             for required in [
                 "report.html",
-                "output.svg",
                 "output.pptx",
-                "element_overlay.png",
-                "rendered.png",
-                "diff.png",
-                "report_details.txt",
-                "run.json",
-                "assets/attention__nano-banana-pro.png",
+                "output.figma.svg",
+                "report/input_asset.png",
+                "report/element_overlay.png",
+                "report/rendered.png",
+                "report/diff.png",
+                "report/report_details.txt",
             ]:
                 self.assertTrue((delivery_dir / required).exists(), required)
             for work_only in [
@@ -1529,6 +1532,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 "asset_ai_review.json",
                 "crop_repair_report.json",
                 "output.trace.json",
+                "output.svg",
+                "run.json",
+                "delivery_manifest.json",
+                "assets",
+                "figma",
             ]:
                 self.assertFalse((delivery_dir / work_only).exists(), work_only)
             self.assertFalse((delivery_dir / "docs2kg_rebuild.svg").exists())
@@ -1543,13 +1551,8 @@ class SkillExpertRunnerTest(unittest.TestCase):
                     continue
                 self.assertTrue((delivery_dir / ref).exists(), ref)
 
-            manifest = json.loads((delivery_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["schema"], "happyfigure.edit.delivery_package.v1")
-            self.assertEqual(manifest["missing_report_refs"], [])
-            self.assertNotIn("expert_response.json", manifest["copied"])
-            self.assertNotIn("quality_report.json", manifest["copied"])
-            self.assertNotIn("docs2kg_rebuild.svg", manifest["copied"])
-            self.assertNotIn("docs2kg_rebuild.pptx", manifest["copied"])
+            self.assertFalse((delivery_dir / "delivery_manifest.json").exists())
+            self.assertFalse((delivery_dir / "run.json").exists())
 
     def test_package_run_removes_stale_work_only_delivery_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1593,15 +1596,37 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 check=True,
             )
             delivery_dir.mkdir()
-            for stale in ["expert_response.json", "element_analysis.json", "quality_report.json", "output.trace.json"]:
+            for stale in [
+                "expert_response.json",
+                "element_analysis.json",
+                "quality_report.json",
+                "output.trace.json",
+                "output.svg",
+                "run.json",
+                "delivery_manifest.json",
+            ]:
                 (delivery_dir / stale).write_text("stale\n", encoding="utf-8")
+            (delivery_dir / "assets").mkdir()
+            (delivery_dir / "assets" / "stale.png").write_text("stale\n", encoding="utf-8")
+            (delivery_dir / "figma").mkdir()
+            (delivery_dir / "figma" / "output.figma.svg").write_text("stale\n", encoding="utf-8")
 
             subprocess.run(
                 [sys.executable, str(RUNNER), "package-run", "--run-dir", str(out_dir), "--out-dir", str(delivery_dir)],
                 check=True,
             )
 
-            for stale in ["expert_response.json", "element_analysis.json", "quality_report.json", "output.trace.json"]:
+            for stale in [
+                "expert_response.json",
+                "element_analysis.json",
+                "quality_report.json",
+                "output.trace.json",
+                "output.svg",
+                "run.json",
+                "delivery_manifest.json",
+                "assets",
+                "figma",
+            ]:
                 self.assertFalse((delivery_dir / stale).exists(), stale)
 
     def write_asset_review_decisions_for_current_candidates(self, out_dir: Path) -> None:
@@ -1716,37 +1741,20 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 check=True,
             )
 
-            self.assertEqual((delivery_dir / "output.svg").read_text(encoding="utf-8").strip(), canonical_svg)
-            self.assertNotIn("data:image/png;base64", (delivery_dir / "output.svg").read_text(encoding="utf-8"))
+            self.assertEqual((out_dir / "output.svg").read_text(encoding="utf-8").strip(), canonical_svg)
+            self.assertFalse((delivery_dir / "output.svg").exists())
+            self.assertFalse((delivery_dir / "assets").exists())
+            self.assertFalse((delivery_dir / "run.json").exists())
+            self.assertFalse((delivery_dir / "delivery_manifest.json").exists())
+            self.assertFalse((out_dir / "output.pptx").exists())
+            self.assertFalse((out_dir / "output.trace.json").exists())
+            self.assertFalse((out_dir / "figma").exists())
 
-            figma_svg_path = delivery_dir / "figma" / "output.figma.svg"
-            figma_payload_path = delivery_dir / "figma" / "figma_payload.json"
+            figma_svg_path = delivery_dir / "output.figma.svg"
             self.assertTrue(figma_svg_path.exists())
-            self.assertTrue(figma_payload_path.exists())
             figma_svg = figma_svg_path.read_text(encoding="utf-8").strip()
             self.assertIn("data:image/png;base64,", figma_svg)
             self.assertNotIn('href="assets/IMG001.png"', figma_svg)
-
-            payload = json.loads(figma_payload_path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["schema"], "happyfigure.edit.figma_payload.v1")
-            self.assertEqual(payload["canvas"], {"width": 120, "height": 100})
-            self.assertEqual(payload["files"]["canonical_svg"], "../output.svg")
-            self.assertEqual(payload["files"]["figma_svg"], "output.figma.svg")
-            self.assertEqual(payload["svg"], canonical_svg)
-            self.assertEqual(payload["figma_svg"], figma_svg)
-            self.assertEqual(payload["element_analysis"]["elements"][0]["box_id"], "IMG001")
-            asset = payload["assets"]["IMG001"]
-            self.assertEqual(asset["path"], "../assets/IMG001.png")
-            self.assertEqual(asset["mime_type"], "image/png")
-            self.assertTrue(asset["data_base64"])
-
-            manifest = json.loads((delivery_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
-            self.assertIn("figma/output.figma.svg", manifest["copied"])
-            self.assertIn("figma/figma_payload.json", manifest["copied"])
-
-            status = json.loads((delivery_dir / "run.json").read_text(encoding="utf-8"))["status"]
-            self.assertEqual(status["outputs"]["figma_svg"], "figma/output.figma.svg")
-            self.assertEqual(status["outputs"]["figma_payload"], "figma/figma_payload.json")
 
     def test_apply_response_materializes_crop_assets_before_svg_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2575,14 +2583,13 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            with zipfile.ZipFile(out_dir / "output.pptx") as archive:
+            with zipfile.ZipFile(delivery_dir / "output.pptx") as archive:
                 names = archive.namelist()
                 slide = archive.read("ppt/slides/slide1.xml").decode("utf-8")
             self.assertFalse(any(name.startswith("ppt/media/") for name in names), names)
             self.assertGreaterEqual(slide.count("<p:sp>"), 1)
             self.assertIn("Transformer Technical Route Map", slide)
             self.assertIn('prst="rect"', slide)
-            self.assert_openable_pptx_without_repair_prone_minimal_package(out_dir / "output.pptx")
             self.assert_openable_pptx_without_repair_prone_minimal_package(delivery_dir / "output.pptx")
 
     def test_normalize_svg_for_figma_strips_ns0_prefix(self) -> None:

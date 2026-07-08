@@ -99,12 +99,12 @@ def main() -> int:
         parser.add_argument("--out-dir", required=True, help="Delivery directory")
         parser.add_argument("--basename", required=False, help="Deprecated; ignored to avoid duplicate output copies")
         args = parser.parse_args()
-        manifest_path = package_run(
+        report_path = package_run(
             Path(args.run_dir).expanduser().resolve(strict=True),
             Path(args.out_dir).expanduser().resolve(),
             args.basename,
         )
-        print(json.dumps({"status": "ok", "manifest": str(manifest_path)}, ensure_ascii=False))
+        print(json.dumps({"status": "ok", "report": str(report_path)}, ensure_ascii=False))
         return 0
 
     if len(sys.argv) > 1 and sys.argv[1] == "apply-response":
@@ -557,7 +557,8 @@ def merge_sam3_icon_crops(out_dir: Path, response: dict[str, Any], analysis: dic
     if sam_elements is None:
         raise FileNotFoundError(
             "apply-response requires SAM3 icon detection results before expert reconstruction: "
-            "missing candidates.json sam_icons. Run `hfe segment-icons --run-dir <run-dir> "
+            "missing candidates.json sam_icons (legacy source: sam3/sam_icon_crops.json). "
+            "Run `hfe segment-icons --run-dir <run-dir> "
             "--prompts icon` and `hfe summarize-candidates --run-dir <run-dir>` first."
         )
     elements = analysis.get("elements")
@@ -894,6 +895,7 @@ def validate_arrow_candidate_references(out_dir: Path, analysis: dict[str, Any])
     if not candidates:
         raise FileNotFoundError(
             "expert response references arrow candidates, but candidates.json has no arrow candidates. "
+            f"Referenced id(s): {', '.join(referenced)}. "
             "Run `hfe detect-arrows --run-dir <run-dir>` and `hfe summarize-candidates --run-dir <run-dir>` before apply."
         )
     missing = [arrow_id for arrow_id in referenced if arrow_id not in candidates]
@@ -984,73 +986,89 @@ def arrow_candidate_ids_from_analysis(analysis: dict[str, Any]) -> set[str]:
 
 
 def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Path:
+    if run_dir.resolve() == out_dir.resolve():
+        raise ValueError("package-run --out-dir must be different from --run-dir.")
     pptx_path = ensure_final_pptx(run_dir)
-    figma_paths = ensure_figma_delivery(run_dir)
-    refresh_packaged_run_status(run_dir, pptx_path)
+    figma_svg = build_figma_svg(run_dir)
+    ensure_delivery_report_sources(run_dir)
+    refresh_packaged_run_status(run_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    remove_stale_work_only_delivery_files(out_dir)
-    copied: list[str] = []
-    for filename in [
-        "run.json",
-        "output.svg",
-        "output.pptx",
-        "element_overlay.png",
-        "rendered.png",
-        "diff.png",
-    ]:
-        source = run_dir / filename
-        if source.is_file():
-            shutil.copy2(source, out_dir / filename)
-            copied.append(filename)
-    assets_source = run_dir / "assets"
-    if assets_source.is_dir():
-        shutil.copytree(assets_source, out_dir / "assets", dirs_exist_ok=True)
-        copied.extend(str(path.relative_to(run_dir)) for path in sorted(assets_source.glob("**/*")) if path.is_file())
-    figma_source = run_dir / "figma"
-    if figma_source.is_dir():
-        shutil.copytree(figma_source, out_dir / "figma", dirs_exist_ok=True)
-        copied.extend(str(path.relative_to(run_dir)) for path in sorted(figma_source.glob("**/*")) if path.is_file())
-    report_path = write_report(out_dir, data_dir=run_dir)
-    copied.append(report_path.name)
-    details_path = out_dir / "report_details.txt"
-    if details_path.is_file():
-        copied.append(details_path.name)
+    clear_delivery_dir(out_dir)
+    shutil.copy2(pptx_path, out_dir / "output.pptx")
+    (out_dir / "output.figma.svg").write_text(figma_svg + "\n", encoding="utf-8")
+    input_asset_ref = prepare_delivery_report_assets(run_dir, out_dir)
+    report_path = write_report(
+        out_dir,
+        data_dir=run_dir,
+        input_asset=input_asset_ref,
+        details_path=out_dir / "report" / "report_details.txt",
+    )
     refs = report_relative_refs(out_dir / "report.html")
     missing_refs = [ref for ref in refs if not (out_dir / ref).exists()]
-    manifest = {
-        "schema": "happyfigure.edit.delivery_package.v1",
-        "source_run": str(run_dir),
-        "delivery_dir": str(out_dir),
-        "copied": sorted(set(copied)),
-        "report_refs": refs,
-        "missing_report_refs": missing_refs,
-    }
-    manifest_path = out_dir / "delivery_manifest.json"
-    write_json(manifest_path, manifest)
     if missing_refs:
         raise ValueError(f"delivery report has missing relative refs: {missing_refs}")
-    return manifest_path
+    cleanup_work_delivery_artifacts(run_dir)
+    return report_path
 
 
-def remove_stale_work_only_delivery_files(out_dir: Path) -> None:
-    for filename in [
-        "quality_report.json",
-        "quality_summary.txt",
-        "asset_ai_review.json",
-        "crop_repair_report.json",
-        "generated_assets.json",
-        "element_analysis.json",
-        "expert_response.json",
-        "output.trace.json",
-        "run_status.json",
-        "run_manifest.json",
-    ]:
-        path = out_dir / filename
+def clear_delivery_dir(out_dir: Path) -> None:
+    for child in out_dir.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+
+def ensure_delivery_report_sources(run_dir: Path) -> None:
+    evidence = read_json(run_dir / "evidence.json")
+    image = evidence.get("image") if isinstance(evidence.get("image"), dict) else {}
+    width = require_int(image.get("width"), "evidence.image.width")
+    height = require_int(image.get("height"), "evidence.image.height")
+    analysis = read_json(run_dir / "element_analysis.json")
+    validate_element_analysis(analysis, width, height)
+    if not (run_dir / "element_overlay.png").is_file():
+        write_element_overlay(run_dir, analysis)
+    if not (run_dir / "rendered.png").is_file() or not (run_dir / "diff.png").is_file():
+        write_quality_report(run_dir, analysis)
+
+
+def prepare_delivery_report_assets(run_dir: Path, out_dir: Path) -> str:
+    report_dir = out_dir / "report"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    for filename in ["element_overlay.png", "rendered.png", "diff.png"]:
+        source = run_dir / filename
+        if source.is_file():
+            shutil.copy2(source, report_dir / filename)
+    input_source = report_input_asset_source(run_dir)
+    suffix = input_source.suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        suffix = ".png"
+    target = report_dir / f"input_asset{suffix}"
+    shutil.copy2(input_source, target)
+    return f"report/{target.name}"
+
+
+def report_input_asset_source(run_dir: Path) -> Path:
+    evidence = read_json(run_dir / "evidence.json")
+    artifacts = evidence.get("artifacts") if isinstance(evidence.get("artifacts"), dict) else {}
+    input_asset = artifacts.get("input_asset")
+    if isinstance(input_asset, str) and (run_dir / input_asset).is_file():
+        return run_dir / input_asset
+    image = evidence.get("image") if isinstance(evidence.get("image"), dict) else {}
+    source = image.get("source")
+    if isinstance(source, str) and Path(source).is_file():
+        return Path(source)
+    raise FileNotFoundError(f"Cannot find input asset for report: {run_dir}")
+
+
+def cleanup_work_delivery_artifacts(run_dir: Path) -> None:
+    for filename in ["output.pptx", "output.trace.json", "rendered.png", "diff.png", "element_overlay.png", "output.figma.svg"]:
+        path = run_dir / filename
         if path.is_file():
             path.unlink()
-    stale_tiles = out_dir / "asset_review_tiles"
-    if stale_tiles.is_dir():
-        shutil.rmtree(stale_tiles)
+    figma_dir = run_dir / "figma"
+    if figma_dir.is_dir():
+        shutil.rmtree(figma_dir)
 
 
 def ensure_asset_review_gate_complete(run_dir: Path) -> None:
@@ -1073,7 +1091,7 @@ def ensure_asset_review_gate_complete(run_dir: Path) -> None:
         raise ValueError("package-run blocked: asset_action_required is not empty. Fix those crops before packaging.")
 
 
-def ensure_figma_delivery(run_dir: Path) -> dict[str, Path]:
+def build_figma_svg(run_dir: Path) -> str:
     evidence = read_json(run_dir / "evidence.json")
     image = evidence.get("image") if isinstance(evidence.get("image"), dict) else {}
     width = require_int(image.get("width"), "evidence.image.width")
@@ -1088,30 +1106,9 @@ def ensure_figma_delivery(run_dir: Path) -> dict[str, Path]:
         raise ValueError(f"Cannot package Figma assets with empty output.svg: {svg_path}")
     validate_svg(svg, run_dir, width, height)
 
-    figma_dir = run_dir / "figma"
-    figma_dir.mkdir(parents=True, exist_ok=True)
     figma_svg = embed_svg_assets_as_data_uris(svg, run_dir)
     figma_svg = normalize_svg_for_figma(figma_svg)
-    figma_svg_path = figma_dir / "output.figma.svg"
-    figma_payload_path = figma_dir / "figma_payload.json"
-    figma_svg_path.write_text(figma_svg + "\n", encoding="utf-8")
-    write_json(
-        figma_payload_path,
-        {
-            "schema": "happyfigure.edit.figma_payload.v1",
-            "canvas": {"width": width, "height": height},
-            "files": {
-                "canonical_svg": "../output.svg",
-                "figma_svg": "output.figma.svg",
-                "assets_dir": "../assets",
-            },
-            "svg": svg,
-            "figma_svg": figma_svg,
-            "element_analysis": analysis,
-            "assets": figma_payload_assets(svg, run_dir, analysis),
-        },
-    )
-    return {"figma_svg": figma_svg_path, "figma_payload": figma_payload_path}
+    return figma_svg
 
 
 def normalize_svg_for_figma(svg: str) -> str:
@@ -1145,31 +1142,6 @@ def embed_svg_assets_as_data_uris(svg: str, run_dir: Path) -> str:
     )
 
 
-def figma_payload_assets(svg: str, run_dir: Path, analysis: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    asset_refs = sorted(set(re.findall(r'(?:href|xlink:href)=["\'](assets/[^"\']+)["\']', svg)))
-    by_path: dict[str, str] = {}
-    for element in analysis.get("elements", []):
-        if not isinstance(element, dict):
-            continue
-        box_id = element.get("box_id")
-        if isinstance(box_id, str) and box_id:
-            by_path[f"assets/{box_id}.png"] = box_id
-
-    assets: dict[str, dict[str, Any]] = {}
-    for href in asset_refs:
-        asset_path = run_dir / href
-        if not asset_path.is_file():
-            raise ValueError(f"Cannot include missing Figma payload asset: {href}")
-        key = by_path.get(href) or Path(href).stem
-        assets[key] = {
-            "path": f"../{href}",
-            "mime_type": mime_type_for_asset(asset_path),
-            "byte_size": asset_path.stat().st_size,
-            "data_base64": base64.b64encode(asset_path.read_bytes()).decode("ascii"),
-        }
-    return assets
-
-
 def mime_type_for_asset(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix in {".jpg", ".jpeg"}:
@@ -1200,21 +1172,16 @@ def ensure_final_pptx(run_dir: Path) -> Path:
     return write_editable_pptx_from_analysis(width, height, run_dir, analysis, svg)
 
 
-def refresh_packaged_run_status(run_dir: Path, pptx_path: Path) -> Path:
+def refresh_packaged_run_status(run_dir: Path) -> Path:
     outputs = {
         "evidence": run_dir / "evidence.json",
-        "element_overlay": run_dir / "element_overlay.png",
         "element_analysis": run_dir / "element_analysis.json",
         "svg": run_dir / "output.svg",
-        "pptx": pptx_path,
-        "pptx_trace": run_dir / "output.trace.json",
         "quality_report": run_dir / "quality_report.json",
     }
     optional_outputs = {
         "generated_assets": run_dir / "generated_assets.json",
         "crop_repair_report": run_dir / "crop_repair_report.json",
-        "figma_svg": run_dir / "figma" / "output.figma.svg",
-        "figma_payload": run_dir / "figma" / "figma_payload.json",
     }
     for key, path in optional_outputs.items():
         if path.is_file():
@@ -1636,12 +1603,19 @@ def ensure_response_copy(out_dir: Path, response_path: Path) -> Path:
     return target
 
 
-def write_report(out_dir: Path, data_dir: Path | None = None) -> Path:
+def write_report(
+    out_dir: Path,
+    data_dir: Path | None = None,
+    *,
+    input_asset: str | None = None,
+    details_path: Path | None = None,
+) -> Path:
     data_dir = data_dir or out_dir
     path = out_dir / "report.html"
-    input_asset = "assets/attention__nano-banana-pro.png"
+    explicit_input_asset = input_asset is not None
+    input_asset = input_asset or "assets/attention__nano-banana-pro.png"
     evidence_path = data_dir / "evidence.json"
-    if evidence_path.exists():
+    if evidence_path.exists() and not explicit_input_asset:
         try:
             evidence = read_json(evidence_path)
             artifacts = evidence.get("artifacts")
@@ -1658,7 +1632,7 @@ def write_report(out_dir: Path, data_dir: Path | None = None) -> Path:
     top_diff_text = top_component_diff_text(quality_path)
     diff_region_text = actionable_diff_region_text(quality_path)
     details_path = write_report_details(
-        out_dir,
+        details_path or (out_dir / "report_details.txt"),
         input_asset=input_asset,
         report_dependencies=report_dependency_text(out_dir, input_asset),
         top_diffs=top_diff_text,
@@ -1680,7 +1654,7 @@ def write_report(out_dir: Path, data_dir: Path | None = None) -> Path:
 
 
 def write_report_details(
-    out_dir: Path,
+    path: Path,
     *,
     input_asset: str,
     report_dependencies: str,
@@ -1691,7 +1665,7 @@ def write_report_details(
     element_analysis: str,
     quality_report: str,
 ) -> Path:
-    path = out_dir / "report_details.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
     sections = [
         ("Report Dependencies", report_dependencies),
         ("Top Component Diffs", top_diffs),
@@ -1723,13 +1697,9 @@ def report_template_text() -> str:
 def report_dependency_text(out_dir: Path, input_asset: str) -> str:
     required = [
         input_asset,
-        "element_overlay.png",
-        "output.svg",
-        "rendered.png",
-        "diff.png",
-        "asset_review_tiles",
-        "asset_ai_review.json",
-        "crop_repair_report.json",
+        "report/element_overlay.png",
+        "report/rendered.png",
+        "report/diff.png",
     ]
     lines = []
     for ref in required:
