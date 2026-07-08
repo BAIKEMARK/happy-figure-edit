@@ -82,4 +82,6 @@ Revision rules:
 Output requirements:
 - Output a complete replacement `expert_response.json`, not a patch.
 - The JSON must use schema `happyfigure.edit.expert_response.v1`.
+- Every element must include `source_candidate_ids`; use `[]` when there is no referenced `TXT_###`, `SAM_ICON_###`, or `ARR_###`.
+- Every element must include `text`; use `null` for non-text elements.
 - The JSON must pass `hfe apply`.

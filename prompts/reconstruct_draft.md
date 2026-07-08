@@ -90,7 +90,8 @@ Hard SVG rules:
 
 Element rules:
 - Every element must have stable `box_id`, integer `bbox`, `kind`, `asset_strategy`, `confidence`, `reason`, and `evidence`.
-- Use `source_candidate_ids` when relying on `TXT_###`, `SAM_ICON_###`, or `ARR_###`.
+- Every element must include `source_candidate_ids`; use an empty array `[]` when it does not rely on `TXT_###`, `SAM_ICON_###`, or `ARR_###`.
+- Every element must include `text`; use `null` for non-text elements.
 - Bboxes must be tight enough to avoid swallowing neighboring labels.
 - Do not create one giant bbox for the whole figure unless the whole image is truly a single dense raster object.
 

@@ -834,7 +834,7 @@ def expert_response_json_schema() -> dict[str, Any]:
             "schema": {"type": "string", "enum": ["happyfigure.edit.expert_response.v1"]},
             "element_analysis": {
                 "type": "object",
-                "additionalProperties": True,
+                "additionalProperties": False,
                 "required": ["schema", "source", "canvas", "strategy_summary", "elements", "review"],
                 "properties": {
                     "schema": {"type": "string", "enum": ["happyfigure.edit.element_analysis.v1"]},
@@ -854,8 +854,18 @@ def expert_response_json_schema() -> dict[str, Any]:
                         "minItems": 1,
                         "items": {
                             "type": "object",
-                            "additionalProperties": True,
-                            "required": ["box_id", "bbox", "kind", "asset_strategy", "confidence", "reason", "evidence"],
+                            "additionalProperties": False,
+                            "required": [
+                                "box_id",
+                                "source_candidate_ids",
+                                "bbox",
+                                "kind",
+                                "asset_strategy",
+                                "text",
+                                "confidence",
+                                "reason",
+                                "evidence",
+                            ],
                             "properties": {
                                 "box_id": {"type": "string"},
                                 "source_candidate_ids": {"type": "array", "items": {"type": "string"}},
@@ -867,21 +877,16 @@ def expert_response_json_schema() -> dict[str, Any]:
                                 },
                                 "kind": {"type": "string"},
                                 "asset_strategy": {"type": "string", "enum": ["svg_self_draw", "crop", "crop_nobg"]},
-                                "text": {"type": "string"},
+                                "text": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                                 "confidence": {"anyOf": [{"type": "string"}, {"type": "number"}]},
                                 "reason": {"type": "string"},
-                                "evidence": {
-                                    "anyOf": [
-                                        {"type": "array", "items": {"type": "string"}},
-                                        {"type": "object", "additionalProperties": True},
-                                    ]
-                                },
+                                "evidence": {"type": "array", "items": {"type": "string"}},
                             },
                         },
                     },
                     "review": {
                         "type": "object",
-                        "additionalProperties": True,
+                        "additionalProperties": False,
                         "required": ["status", "notable_adjustments"],
                         "properties": {
                             "status": {"type": "string"},
