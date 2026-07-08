@@ -657,6 +657,46 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIsInstance(headers, dict)
             self.assertEqual(headers["Authorization"], "Bearer sk-test")
 
+    def test_openai_request_falls_back_without_strict_schema_for_incompatible_streams(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {
+                    "schema": "happyfigure.edit.agent_request.v1",
+                    "stage": "reconstruct_draft",
+                    "prompt": "Return JSON only.",
+                    "artifacts": {},
+                },
+            )
+            bodies: list[dict] = []
+
+            def strict_incompatible_http(url: str, body: dict, headers: dict) -> dict:
+                del url, headers
+                bodies.append(body)
+                if "text" in body:
+                    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+                return {"output_text": json.dumps(minimal_expert_response(80, 60))}
+
+            response = run_runtime.call_openai(
+                {
+                    "model": "gpt-5.5",
+                    "api_base_url": "https://anyrouter.top",
+                    "max_retries": 0,
+                },
+                request,
+                http_post_json=strict_incompatible_http,
+                api_key="sk-test",
+            )
+
+            self.assertEqual(response["schema"], "happyfigure.edit.expert_response.v1")
+            self.assertEqual(len(bodies), 2)
+            self.assertIn("text", bodies[0])
+            self.assertNotIn("text", bodies[1])
+
     def test_openai_request_retries_transient_model_capacity_errors(self) -> None:
         from happy_figure_edit import run_runtime
 

@@ -124,7 +124,7 @@ HFE_API_RETRY_BACKOFF_SECONDS=2
 HFE_STRICT_RESPONSE_SCHEMA=true
 ```
 
-`HFE_STRICT_RESPONSE_SCHEMA=true` 会在 Responses API 请求里启用 JSON schema 结构化输出，减少模型省略 `element_analysis.schema` / `canvas` / `review` 这类必填字段的概率。如果某个中转站不支持 structured outputs，可临时设为 `false`，CLI 仍会在写入 `expert_response.json` 前做本地 schema 预校验。
+`HFE_STRICT_RESPONSE_SCHEMA=true` 会在 Responses API 请求里优先启用 JSON schema 结构化输出，减少模型省略 `element_analysis.schema` / `canvas` / `review` 这类必填字段的概率。如果某个中转站不支持 structured outputs，CLI 会自动去掉 strict schema 重试一次普通 JSON 请求；写入 `expert_response.json` 前仍会做本地 schema 预校验。也可以手动设为 `false`，直接跳过 strict schema。
 
 然后运行:
 

@@ -670,18 +670,71 @@ def call_openai(
     retry_backoff = float_setting(stage_config, "retry_backoff_seconds", "HFE_API_RETRY_BACKOFF_SECONDS", 2.0)
     timeout = float_setting(stage_config, "api_timeout_seconds", "HFE_API_TIMEOUT_SECONDS", 180.0)
     http_call = http_post_json or (lambda call_url, call_body, call_headers: post_json(call_url, call_body, call_headers, timeout=timeout))
-    def operation() -> dict[str, Any]:
-        payload = http_call(url, body, headers)
-        raise_for_provider_error(payload)
-        return payload
-
-    payload = call_with_retries(
-        operation,
-        max_retries=max_retries,
-        retry_backoff_seconds=retry_backoff,
-    )
+    try:
+        payload = call_openai_body(
+            http_call,
+            url,
+            body,
+            headers,
+            max_retries=max_retries,
+            retry_backoff_seconds=retry_backoff,
+        )
+    except StrictResponseSchemaUnsupported:
+        fallback_body = {key: value for key, value in body.items() if key != "text"}
+        payload = call_openai_body(
+            http_call,
+            url,
+            fallback_body,
+            headers,
+            max_retries=max_retries,
+            retry_backoff_seconds=retry_backoff,
+        )
     text = extract_response_text(payload)
     return json.loads(text)
+
+
+class StrictResponseSchemaUnsupported(RuntimeError):
+    pass
+
+
+def call_openai_body(
+    http_call: Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]],
+    url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    *,
+    max_retries: int,
+    retry_backoff_seconds: float,
+) -> dict[str, Any]:
+    def operation() -> dict[str, Any]:
+        try:
+            payload = http_call(url, body, headers)
+            raise_for_provider_error(payload)
+            return payload
+        except Exception as exc:
+            if "text" in body and is_strict_response_schema_fallback_error(exc):
+                raise StrictResponseSchemaUnsupported(str(exc)) from exc
+            raise
+
+    return call_with_retries(
+        operation,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
+    )
+
+
+def is_strict_response_schema_fallback_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return any(
+        token in message
+        for token in [
+            "invalid_json_schema",
+            "text.format.schema",
+            "response_format",
+            "structured output",
+            "stream did not contain a response payload",
+        ]
+    )
 
 
 def call_with_retries(
