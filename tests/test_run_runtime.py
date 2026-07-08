@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import io
 import os
 import subprocess
 import sys
@@ -984,6 +985,14 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
         self.assertEqual(json.loads(payload["output_text"])["schema"], "happyfigure.edit.expert_response.v1")
         self.assertEqual(stream.read_count, 5)
+
+    def test_read_responses_sse_error_includes_raw_stream_sample(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        stream = io.BytesIO(b"event: ping\ndata: [DONE]\n\n")
+
+        with self.assertRaisesRegex(RuntimeError, "raw stream sample.*event: ping.*data: \\[DONE\\]"):
+            run_runtime.read_responses_sse(stream)
 
 
 class HostFixtureHooks:

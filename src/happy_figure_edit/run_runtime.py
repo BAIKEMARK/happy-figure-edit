@@ -799,11 +799,14 @@ def post_json(url: str, body: dict[str, Any], headers: dict[str, str], *, timeou
 def read_responses_sse(response: Any) -> dict[str, Any]:
     latest_response: dict[str, Any] | None = None
     output_text_parts: list[str] = []
+    raw_sample: list[str] = []
     while True:
         raw_line = response.readline()
         if not raw_line:
             break
         line = raw_line.decode("utf-8", errors="replace").strip()
+        if line and len(raw_sample) < 12:
+            raw_sample.append(line[:500])
         if not line.startswith("data:"):
             continue
         parsed = parse_responses_sse_data(line.removeprefix("data:").strip(), output_text_parts)
@@ -815,13 +818,16 @@ def read_responses_sse(response: Any) -> dict[str, Any]:
         return {"output_text": "".join(output_text_parts)}
     if latest_response is not None:
         return latest_response
-    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+    raise RuntimeError("OpenAI Responses API stream did not contain a response payload. " + format_sse_sample(raw_sample))
 
 
 def parse_responses_sse(text: str) -> dict[str, Any]:
     latest_response: dict[str, Any] | None = None
     output_text_parts: list[str] = []
+    raw_sample: list[str] = []
     for line in text.splitlines():
+        if line and len(raw_sample) < 12:
+            raw_sample.append(line[:500])
         if not line.startswith("data:"):
             continue
         data = line.removeprefix("data:").strip()
@@ -834,7 +840,13 @@ def parse_responses_sse(text: str) -> dict[str, Any]:
         return {"output_text": "".join(output_text_parts)}
     if latest_response is not None:
         return latest_response
-    raise RuntimeError("OpenAI Responses API stream did not contain a response payload.")
+    raise RuntimeError("OpenAI Responses API stream did not contain a response payload. " + format_sse_sample(raw_sample))
+
+
+def format_sse_sample(lines: list[str]) -> str:
+    if not lines:
+        return "No SSE data lines were received."
+    return "raw stream sample: " + " | ".join(lines)
 
 
 def parse_responses_sse_data(data: str, output_text_parts: list[str]) -> dict[str, Any] | None:
