@@ -242,7 +242,7 @@ hfe apply \
 - `outputs/example/work/diff.png`: 原图与渲染图的差异。
 - `outputs/example/work/quality_summary.txt`: 优先阅读的短质量摘要。
 - `outputs/example/work/quality_report.json`: 差异指标和质量检查结果。
-- `outputs/example/work/text_cleanup_report.json`: 如果 SAM crop 边界带入外部 OCR 文本，会记录自动填充清理的文字框。
+- `outputs/example/work/text_cleanup_report.json`: 如果 SAM crop 边界带入外部 OCR 文本，会记录自动透明化清理的文字框。
 - `outputs/example/work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
 - `outputs/example/work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
@@ -252,7 +252,7 @@ hfe apply \
 
 `hfe apply` 会校验 `ARR_###` 是否存在。默认情况下，箭头候选会被自动合并为 locked `crop_nobg` arrow 元素，并通过 SAM/clean mask 生成透明 PNG 资产后插入 SVG。显式 `svg_self_draw + ARR_###` 仍保留为兼容/调试 fallback，但不是推荐主线。未覆盖或需复核的候选进入 `quality_report.arrow_review`，不直接失败。
 
-对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后用周边 median 背景色填充。具体清理记录写入 `text_cleanup_report.json`。
+对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后把该局部区域 alpha 设为 0，避免用背景色糊掉文字。具体清理记录写入 `text_cleanup_report.json`。
 
 生成交付目录:
 

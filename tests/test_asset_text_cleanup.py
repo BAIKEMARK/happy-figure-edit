@@ -11,7 +11,7 @@ from happy_figure_edit import assets
 
 
 class AssetTextCleanupTest(unittest.TestCase):
-    def test_materialize_assets_fills_boundary_text_conflict_with_median_background(self) -> None:
+    def test_materialize_assets_makes_boundary_text_conflict_transparent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "input.png"
@@ -55,13 +55,14 @@ class AssetTextCleanupTest(unittest.TestCase):
 
             with Image.open(run_dir / "assets" / "SAM_ICON_001.png") as output:
                 rgba = output.convert("RGBA")
-                self.assertEqual(rgba.getpixel((5, 15)), (230, 210, 230, 255))
+                self.assertEqual(rgba.getpixel((5, 15))[3], 0)
                 self.assertEqual(rgba.getpixel((38, 15))[:3], (0, 0, 0))
+                self.assertEqual(rgba.getpixel((38, 15))[3], 255)
             report = json.loads((run_dir / "text_cleanup_report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["schema"], "happyfigure.edit.text_cleanup_report.v1")
             self.assertEqual(report["applied"][0]["box_id"], "SAM_ICON_001")
             self.assertEqual(report["applied"][0]["text_id"], "TXT_001")
-            self.assertEqual(report["applied"][0]["method"], "fill_median_bbox")
+            self.assertEqual(report["applied"][0]["method"], "transparent_bbox")
             self.assertEqual(report["applied"][0]["length_shrink_ratio"], 0.08)
             self.assertEqual(report["applied"][0]["height_shrink_ratio"], 0.1)
 

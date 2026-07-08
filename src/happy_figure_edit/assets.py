@@ -74,9 +74,8 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                     cropped = rmbg.remove_background(cropped) if rmbg is not None else remove_background_lightweight(cropped)
             cleanup_items = text_cleanup_items_for_element(str(box_id), crop_bbox, text_spans, cropped.size)
             if cleanup_items:
-                cropped, cleanup_records = apply_text_cleanup_fill(
+                cropped, cleanup_records = apply_text_cleanup_transparent(
                     cropped,
-                    source_crop,
                     cleanup_items,
                     box_id=str(box_id),
                 )
@@ -98,7 +97,7 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
                 )
             if cleanup_items:
                 asset_record["text_cleanup"] = {
-                    "method": "fill_median_bbox",
+                    "method": "transparent_bbox",
                     "applied_count": len(cleanup_items),
                     "text_ids": [item["text_id"] for item in cleanup_items],
                 }
@@ -112,7 +111,7 @@ def materialize_element_assets(out_dir: Path, analysis: dict[str, Any]) -> Path 
             {
                 "schema": TEXT_CLEANUP_SCHEMA,
                 "policy": {
-                    "method": "fill_median_bbox",
+                    "method": "transparent_bbox",
                     "length_shrink_ratio": TEXT_CLEANUP_LENGTH_SHRINK_RATIO,
                     "height_shrink_ratio": TEXT_CLEANUP_HEIGHT_SHRINK_RATIO,
                     "scope": "only OCR spans marked icon_boundary_text_conflict",
@@ -364,64 +363,34 @@ def shrink_boundary_text_rect(
     return [nx0, ny0, nx1, ny1]
 
 
-def apply_text_cleanup_fill(
+def apply_text_cleanup_transparent(
     image: Image.Image,
-    reference: Image.Image,
     cleanup_items: list[dict[str, Any]],
     *,
     box_id: str,
 ) -> tuple[Image.Image, list[dict[str, Any]]]:
     cleaned = image.convert("RGBA")
-    reference_rgba = reference.convert("RGBA")
     records = []
     for item in cleanup_items:
         rect = item["cleanup_rect"]
-        color = median_background_color(reference_rgba, rect)
         draw = ImageDraw.Draw(cleaned)
         x0, y0, x1, y1 = rect
-        draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=color)
+        draw.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(0, 0, 0, 0))
         records.append(
             {
                 "box_id": box_id,
                 "text_id": item["text_id"],
                 "text": item["text"],
-                "method": "fill_median_bbox",
+                "method": "transparent_bbox",
                 "ocr_bbox": item["ocr_bbox"],
                 "local_rect": item["local_rect"],
                 "cleanup_rect": rect,
-                "fill_color": "#{:02x}{:02x}{:02x}".format(color[0], color[1], color[2]),
+                "alpha": 0,
                 "length_shrink_ratio": TEXT_CLEANUP_LENGTH_SHRINK_RATIO,
                 "height_shrink_ratio": TEXT_CLEANUP_HEIGHT_SHRINK_RATIO,
             }
         )
     return cleaned, records
-
-
-def median_background_color(reference: Image.Image, rect: list[int]) -> tuple[int, int, int, int]:
-    x0, y0, x1, y1 = rect
-    width, height = reference.size
-    pad = max(4, int(max(x1 - x0, y1 - y0) * 0.35))
-    sx0 = max(0, x0 - pad)
-    sy0 = max(0, y0 - pad)
-    sx1 = min(width, x1 + pad)
-    sy1 = min(height, y1 + pad)
-    pixels = reference.load()
-    samples: list[tuple[int, int, int]] = []
-    for y in range(sy0, sy1):
-        for x in range(sx0, sx1):
-            if x0 <= x < x1 and y0 <= y < y1:
-                continue
-            r, g, b, a = pixels[x, y]
-            if a > 16:
-                samples.append((r, g, b))
-    if not samples:
-        return (255, 255, 255, 255)
-    return (
-        int(sorted(pixel[0] for pixel in samples)[len(samples) // 2]),
-        int(sorted(pixel[1] for pixel in samples)[len(samples) // 2]),
-        int(sorted(pixel[2] for pixel in samples)[len(samples) // 2]),
-        255,
-    )
 
 
 def valid_xywh_values(value: Any) -> bool:
