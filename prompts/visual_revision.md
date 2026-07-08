@@ -7,7 +7,7 @@ You are given:
 - original image,
 - current rendered image,
 - diff image,
-- `quality_summary.txt`,
+- request-embedded `quality_summary` generated from `quality_report.json`,
 - `quality_report.json`,
 - current `expert_response.json`,
 - `candidates.json` and request-embedded `candidate_summary` evidence.

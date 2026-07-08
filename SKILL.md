@@ -129,7 +129,7 @@ The manual sequence below remains the debugging path and is also the contract th
      --response outputs/<image-stem>/work/expert_response.json
    ```
 
-   Review the original image, regenerated `element_overlay.png`, `rendered.png`, `diff.png`, and `quality_summary.txt`. Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before relying on global pixel-diff scores. Re-run `hfe apply` after each expert response update.
+   Review the original image, regenerated `element_overlay.png`, `rendered.png`, `diff.png`, and `quality_report.json`. Use `hfe status --run-dir outputs/<image-stem>/work` for the dynamic quality summary. Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before relying on global pixel-diff scores. Re-run `hfe apply` after each expert response update.
    If model revision is needed, follow `prompts/visual_revision.md` and write a complete replacement `expert_response.json`, not a patch.
 
 9. Optional non-SAM3 crop review:

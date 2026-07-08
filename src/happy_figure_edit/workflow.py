@@ -136,7 +136,6 @@ def main() -> int:
     element_overlay_path = write_element_overlay(out_dir, read_json(analysis_path))
     svg_path = write_fallback_svg(info, out_dir, asset_path)
     quality_path = write_quality_report(out_dir, read_json(analysis_path))
-    report_path = write_report(out_dir)
     status_path = write_status(
         out_dir,
         {
@@ -144,9 +143,7 @@ def main() -> int:
             "element_overlay": element_overlay_path,
             "element_analysis": analysis_path,
             "svg": svg_path,
-            "report": report_path,
             "quality_report": quality_path,
-            "quality_summary": out_dir / "quality_summary.txt",
         },
     )
 
@@ -494,7 +491,6 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         svg_path.write_text(svg.strip() + "\n", encoding="utf-8")
         element_overlay_path = write_element_overlay(out_dir, analysis)
         quality_path = write_quality_report(out_dir, analysis)
-    report_path = write_report(out_dir)
     response_rel_path = ensure_response_copy(out_dir, response_path)
     response_rel_path.write_text(json.dumps(response, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -503,9 +499,7 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         "element_overlay": element_overlay_path,
         "element_analysis": analysis_path,
         "svg": svg_path,
-        "report": report_path,
         "quality_report": quality_path,
-        "quality_summary": out_dir / "quality_summary.txt",
     }
     if generated_assets_path is not None:
         outputs["generated_assets"] = generated_assets_path
@@ -997,22 +991,17 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     remove_stale_work_only_delivery_files(out_dir)
     copied: list[str] = []
     for filename in [
-        "report.html",
         "run.json",
         "output.svg",
         "output.pptx",
+        "element_overlay.png",
+        "rendered.png",
+        "diff.png",
     ]:
         source = run_dir / filename
         if source.is_file():
             shutil.copy2(source, out_dir / filename)
             copied.append(filename)
-    for ref in report_relative_refs(run_dir / "report.html"):
-        source = run_dir / ref
-        target = out_dir / ref
-        if source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            copied.append(ref)
     assets_source = run_dir / "assets"
     if assets_source.is_dir():
         shutil.copytree(assets_source, out_dir / "assets", dirs_exist_ok=True)
@@ -1021,6 +1010,11 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     if figma_source.is_dir():
         shutil.copytree(figma_source, out_dir / "figma", dirs_exist_ok=True)
         copied.extend(str(path.relative_to(run_dir)) for path in sorted(figma_source.glob("**/*")) if path.is_file())
+    report_path = write_report(out_dir, data_dir=run_dir)
+    copied.append(report_path.name)
+    details_path = out_dir / "report_details.txt"
+    if details_path.is_file():
+        copied.append(details_path.name)
     refs = report_relative_refs(out_dir / "report.html")
     missing_refs = [ref for ref in refs if not (out_dir / ref).exists()]
     manifest = {
@@ -1214,9 +1208,7 @@ def refresh_packaged_run_status(run_dir: Path, pptx_path: Path) -> Path:
         "svg": run_dir / "output.svg",
         "pptx": pptx_path,
         "pptx_trace": run_dir / "output.trace.json",
-        "report": run_dir / "report.html",
         "quality_report": run_dir / "quality_report.json",
-        "quality_summary": run_dir / "quality_summary.txt",
     }
     optional_outputs = {
         "generated_assets": run_dir / "generated_assets.json",
@@ -1644,10 +1636,11 @@ def ensure_response_copy(out_dir: Path, response_path: Path) -> Path:
     return target
 
 
-def write_report(out_dir: Path) -> Path:
+def write_report(out_dir: Path, data_dir: Path | None = None) -> Path:
+    data_dir = data_dir or out_dir
     path = out_dir / "report.html"
     input_asset = "assets/attention__nano-banana-pro.png"
-    evidence_path = out_dir / "evidence.json"
+    evidence_path = data_dir / "evidence.json"
     if evidence_path.exists():
         try:
             evidence = read_json(evidence_path)
@@ -1656,13 +1649,14 @@ def write_report(out_dir: Path) -> Path:
                 input_asset = artifacts["input_asset"]
         except Exception:
             input_asset = "assets/attention__nano-banana-pro.png"
-    status_text = read_run_status_text(out_dir)
-    analysis_text = read_text_if_exists(out_dir / "element_analysis.json", "element_analysis.json not found.")
-    quality_text = read_text_if_exists(out_dir / "quality_report.json", "quality_report.json not found.")
-    quality_summary_text = read_text_if_exists(out_dir / "quality_summary.txt", "quality_summary.txt not found.")
-    crop_repair_text = read_text_if_exists(out_dir / "crop_repair_report.json", "crop_repair_report.json not found.")
-    top_diff_text = top_component_diff_text(out_dir / "quality_report.json")
-    diff_region_text = actionable_diff_region_text(out_dir / "quality_report.json")
+    quality_path = data_dir / "quality_report.json"
+    status_text = read_run_status_text(data_dir)
+    analysis_text = read_text_if_exists(data_dir / "element_analysis.json", "element_analysis.json not found.")
+    quality_text = read_text_if_exists(quality_path, "quality_report.json not found.")
+    quality_summary_text = quality_summary_text_from_path(quality_path)
+    crop_repair_text = read_text_if_exists(data_dir / "crop_repair_report.json", "crop_repair_report.json not found.")
+    top_diff_text = top_component_diff_text(quality_path)
+    diff_region_text = actionable_diff_region_text(quality_path)
     details_path = write_report_details(
         out_dir,
         input_asset=input_asset,
@@ -1735,7 +1729,6 @@ def report_dependency_text(out_dir: Path, input_asset: str) -> str:
         "diff.png",
         "asset_review_tiles",
         "asset_ai_review.json",
-        "quality_summary.txt",
         "crop_repair_report.json",
     ]
     lines = []
@@ -1890,8 +1883,19 @@ def ai_result_label(result: str) -> str:
     return labels.get(result, result or "未知")
 
 
-def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
-    path = out_dir / "quality_summary.txt"
+def quality_summary_text_from_path(path: Path) -> str:
+    if not path.is_file():
+        return "quality_report.json not found."
+    try:
+        quality = read_json(path)
+    except Exception as exc:
+        return f"Unable to read quality_report.json: {exc}"
+    if not isinstance(quality, dict):
+        return "quality_report.json is not an object."
+    return build_quality_summary_text(quality)
+
+
+def build_quality_summary_text(quality: dict[str, Any]) -> str:
     pixel = quality.get("pixel_diff") if isinstance(quality.get("pixel_diff"), dict) else {}
     lines = [
         "Happy Figure Edit quality summary",
@@ -2011,8 +2015,7 @@ def write_quality_summary(out_dir: Path, quality: dict[str, Any]) -> Path:
                     f"suggestion={row.get('suggestion', '')}{tile_text}"
                 )
         lines.append("")
-    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-    return path
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def read_text_if_exists(path: Path, fallback: str) -> str:
@@ -2096,7 +2099,12 @@ def write_quality_report(out_dir: Path, analysis: dict[str, Any]) -> Path:
         "asset_accepted": asset_accepted,
     }
     write_json(path, payload)
-    write_quality_summary(out_dir, payload)
+    stale_summary = out_dir / "quality_summary.txt"
+    if stale_summary.exists():
+        stale_summary.unlink()
+    for stale_report in [out_dir / "report.html", out_dir / "report_details.txt"]:
+        if stale_report.exists():
+            stale_report.unlink()
     return path
 
 
@@ -2720,9 +2728,12 @@ def refresh_quality_with_ai_review(
         quality.update(asset_split)
 
     write_json(quality_path, quality)
-    write_quality_summary(out_dir, quality)
-    if (out_dir / "report.html").is_file():
-        write_report(out_dir)
+    stale_summary = out_dir / "quality_summary.txt"
+    if stale_summary.exists():
+        stale_summary.unlink()
+    for stale_report in [out_dir / "report.html", out_dir / "report_details.txt"]:
+        if stale_report.exists():
+            stale_report.unlink()
 
 
 def load_asset_ai_review(out_dir: Path) -> dict[str, Any] | None:

@@ -99,7 +99,7 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 6. 运行 `hfe summarize-candidates`，把 SAM/OCR/箭头候选折叠进统一候选总表 `candidates.json`，并清理已合并的中间 JSON。
 7. 由 agent/VLM 结合原图、`candidate_reference.png`、`candidates.json` 和请求内动态生成的 candidate summary 拆解元素，写入 `expert_response.json`。
 8. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` / `ARR_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
-9. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+9. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_report.json` 做整体视觉确认；`hfe status` 会从 `quality_report.json` 动态给出短摘要。
 10. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
 11. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
 
@@ -233,19 +233,16 @@ hfe apply \
 - `outputs/example/work/candidate_reference.png`: 模型用候选参考主图，短标签 `I###` / `A###` 对应请求内 candidate summary 的 `reference_label`；普通 OCR 文本不画在图上。
 - `outputs/example/work/element_overlay.png`: 元素框叠加图。
 - `outputs/example/work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
-- `outputs/example/work/report.html`: 便于浏览的视觉结果报告，只保留核心图片和短质量摘要。
-- `outputs/example/work/report_details.txt`: 机器诊断详情，包括依赖检查、diff region、crop repair、状态、元素分析和完整质量报告。
 - `outputs/example/work/rendered.png`: SVG 渲染结果。
 - `outputs/example/work/diff.png`: 原图与渲染图的差异。
-- `outputs/example/work/quality_summary.txt`: 优先阅读的短质量摘要。
-- `outputs/example/work/quality_report.json`: 差异指标和质量检查结果。
+- `outputs/example/work/quality_report.json`: 差异指标和质量检查结果；短摘要由 `hfe status` 或模型请求动态生成，不单独落盘。
 - `outputs/example/work/text_cleanup_report.json`: 如果 SAM crop 边界带入外部 OCR 文本，会记录自动透明化清理的文字框。
 - `outputs/example/work/asset_review_tiles/*.png`: 可选资产裁切候选图，用于非 SAM3 crop 调试。
 - `outputs/example/work/assets/*.png`: `crop` / `crop_nobg` 生成的局部图片资产。
 
 `hfe apply` 后由 agent/VLM 优先检查原图和统一的 `element_overlay.png`。SAM3 icon 默认保留，不经过旧的 asset-review 算法筛查，也不会被自动 crop 修边改 bbox；如果统一 overlay 明确显示 SAM3 bbox 错了，agent/VLM 可以在 `expert_response.json` 里用同名 `SAM_ICON_###` 写入修正 bbox，CLI 会记录 `original_sam3_bbox` 并继续锁定这个修正结果。只有非 SAM3 crop 需要调试时，才运行 `hfe asset-review --prepare`，填写 `asset_ai_review.json` 并只修 `asset_action_required`。
 
-`hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json` 和 `quality_summary.txt`。
+`hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json`。
 
 `hfe apply` 会校验 `ARR_###` 是否存在。默认情况下，箭头候选会被自动合并为 locked `crop_nobg` arrow 元素，并通过 SAM/clean mask 生成透明 PNG 资产后插入 SVG。显式 `svg_self_draw + ARR_###` 仍保留为兼容/调试 fallback，但不是推荐主线。未覆盖或需复核的候选进入 `quality_report.arrow_review`，不直接失败。
 
@@ -257,7 +254,7 @@ hfe apply \
 hfe package --run-dir outputs/example/work --out-dir outputs/example/delivery
 ```
 
-这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，不会额外复制工作流 JSON/debug 文件，也不会生成内容相同的改名副本。
+这会复制 `report.html` 依赖的 canonical 文件，例如 `output.svg` / `output.pptx`，并在 `delivery` 里生成 `report.html` 和 `report_details.txt`。工作流 JSON/debug 文件仍留在 `work`，不会生成内容相同的改名副本。
 
 低层调试入口:
 

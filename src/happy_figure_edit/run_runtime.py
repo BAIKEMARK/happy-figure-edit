@@ -630,7 +630,6 @@ def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
                 "rendered": artifact_ref(run_dir, "rendered.png"),
                 "diff": artifact_ref(run_dir, "diff.png"),
                 "quality_report": artifact_ref(run_dir, "quality_report.json"),
-                "quality_summary": artifact_ref(run_dir, "quality_summary.txt"),
             }
         )
     return artifacts
@@ -660,6 +659,9 @@ def embedded_agent_artifacts(run_dir: Path, artifacts: dict[str, Any]) -> dict[s
     candidates = embedded.get("candidates")
     if isinstance(candidates, dict):
         embedded["candidate_summary"] = candidate_summary_from_candidates(candidates)
+    quality_report = embedded.get("quality_report")
+    if isinstance(quality_report, dict):
+        embedded["quality_summary"] = workflow.build_quality_summary_text(quality_report)
     return embedded
 
 
@@ -1437,7 +1439,6 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
         "rendered.png",
         "diff.png",
         "quality_report.json",
-        "quality_summary.txt",
         "generated_assets.json",
         "run.json",
     ]:

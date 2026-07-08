@@ -1087,7 +1087,6 @@ class HostFixtureHooks:
         payload = json.loads(response.read_text(encoding="utf-8"))
         (run_dir / "output.svg").write_text(payload["svg"] + "\n", encoding="utf-8")
         write_json(run_dir / "quality_report.json", {"schema": "host_fixture", "needs_revision": False})
-        (run_dir / "quality_summary.txt").write_text("host fixture quality ok\n", encoding="utf-8")
 
     def package(self, run_dir: Path, out_dir: Path) -> None:
         self.calls.append("package")
@@ -1101,7 +1100,6 @@ class RevisionNeededHooks(HostFixtureHooks):
         payload = json.loads(response.read_text(encoding="utf-8"))
         (run_dir / "output.svg").write_text(payload["svg"] + "\n", encoding="utf-8")
         write_json(run_dir / "quality_report.json", {"schema": "host_fixture", "needs_revision": True})
-        (run_dir / "quality_summary.txt").write_text("revision required\n", encoding="utf-8")
 
 
 class CandidateFixtureHooks(HostFixtureHooks):

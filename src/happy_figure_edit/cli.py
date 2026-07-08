@@ -271,14 +271,14 @@ def _segment_image_path(run_dir: Path) -> Path:
 
 def _print_status(run_dir: Path) -> int:
     run_path = run_dir / "run.json"
-    summary_path = run_dir / "quality_summary.txt"
+    quality_path = run_dir / "quality_report.json"
     run_record = workflow.read_json(run_path) if run_path.is_file() else {}
     payload = {
         "schema": "happyfigure.edit.cli_status.v1",
         "run_dir": str(run_dir),
         "run": run_record,
         "run_status": run_record.get("status") if isinstance(run_record, dict) else {},
-        "quality_summary": summary_path.read_text(encoding="utf-8") if summary_path.is_file() else None,
+        "quality_summary": workflow.quality_summary_text_from_path(quality_path) if quality_path.is_file() else None,
         "outputs": {
             "output_svg": (run_dir / "output.svg").is_file(),
             "output_pptx": (run_dir / "output.pptx").is_file(),

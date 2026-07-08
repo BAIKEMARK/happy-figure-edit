@@ -18,6 +18,12 @@ RUNNER = ROOT / "scripts" / "run_expert_mvp.py"
 SAMPLE = Path("/Users/zdl/Downloads/attention__nano-banana-pro.png")
 
 
+def quality_summary_for(run_dir: Path) -> str:
+    from happy_figure_edit import workflow
+
+    return workflow.quality_summary_text_from_path(run_dir / "quality_report.json")
+
+
 class SkillExpertRunnerTest(unittest.TestCase):
     def test_normalize_element_analysis_wraps_bare_element_list(self) -> None:
         from happy_figure_edit import workflow
@@ -413,16 +419,13 @@ class SkillExpertRunnerTest(unittest.TestCase):
                     "element_overlay",
                     "evidence",
                     "quality_report",
-                    "quality_summary",
-                    "report",
                     "svg",
                 ],
             )
             self.assertTrue((out_dir / "element_overlay.png").exists())
-            self.assertTrue((out_dir / "report.html").exists())
-            report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("happyfigure.edit.skill_run_status.v1", report)
-            self.assertIn("element_analysis.json", report)
+            self.assertFalse((out_dir / "report.html").exists())
+            self.assertFalse((out_dir / "report_details.txt").exists())
+            self.assertFalse((out_dir / "quality_summary.txt").exists())
 
     def test_apply_response_merges_sam3_icon_crops_into_element_overlay(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -536,14 +539,10 @@ class SkillExpertRunnerTest(unittest.TestCase):
                     for element in copied_response["element_analysis"]["elements"]
                 )
             )
-            report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("element_overlay.png", report)
-            self.assertIn("report_details.txt", report)
-            self.assertNotIn("Report Dependencies", report)
-            details = (out_dir / "report_details.txt").read_text(encoding="utf-8")
-            self.assertIn("Report Dependencies", details)
             self.assertTrue((out_dir / "quality_report.json").exists())
-            self.assertTrue((out_dir / "quality_summary.txt").exists())
+            self.assertFalse((out_dir / "report.html").exists())
+            self.assertFalse((out_dir / "report_details.txt").exists())
+            self.assertFalse((out_dir / "quality_summary.txt").exists())
             with Image.open(out_dir / "element_overlay.png") as overlay:
                 pixels = overlay.convert("RGBA")
                 red_pixels = sum(
@@ -1323,7 +1322,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(mismatches[0]["text_id"], "TXT_001")
             self.assertEqual(mismatches[0]["ocr_text"], "Encoder")
             self.assertEqual(mismatches[0]["element_text"], "Decoder")
-            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            summary = quality_summary_for(out_dir)
             self.assertIn("ocr_text_review", summary)
             self.assertIn("text_mismatches", summary)
 
@@ -1435,7 +1434,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             conflicts = quality["ocr_text_review"]["icon_boundary_conflicts"]
             self.assertEqual(conflicts[0]["text_id"], "TXT_001")
             self.assertEqual(conflicts[0]["text"], "Label")
-            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            summary = quality_summary_for(out_dir)
             self.assertIn("icon_boundary_text_conflict", summary)
 
     def test_package_run_preserves_report_dependencies_without_duplicate_renamed_copies(self) -> None:
@@ -1954,15 +1953,10 @@ class SkillExpertRunnerTest(unittest.TestCase):
             unassigned = quality["unassigned_diff_regions"]
             self.assertTrue(unassigned)
             self.assertIn("missing_text_or_unmodeled_element", unassigned[0]["suggestion"])
-            report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("report_details.txt", report)
-            self.assertNotIn("Actionable Diff Regions", report)
-            details = (out_dir / "report_details.txt").read_text(encoding="utf-8")
-            self.assertIn("Actionable Diff Regions", details)
-            self.assertIn("missing_text_or_unmodeled_element", details)
-            self.assertTrue((out_dir / "quality_summary.txt").exists())
+            self.assertFalse((out_dir / "report.html").exists())
+            self.assertFalse((out_dir / "report_details.txt").exists())
+            self.assertFalse((out_dir / "quality_summary.txt").exists())
             self.assertNotIn("review_tiles", quality)
-            self.assertNotIn("Region Review Tiles", report)
 
     def test_quality_report_flags_high_diff_inside_broad_zone_as_declared_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2025,12 +2019,10 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(declared[0]["coverage_status"], "weakly_covered")
             self.assertIn("declared_region_review", declared[0]["suggestion"])
             self.assertNotIn("review_tiles", quality)
-            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            summary = quality_summary_for(out_dir)
             self.assertIn("declared_region_review", summary)
             self.assertNotIn("review_tiles", summary)
-            report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertNotIn("Region Review Tiles", report)
-            self.assertNotIn("review_tiles/", report)
+            self.assertFalse((out_dir / "report.html").exists())
 
     def test_apply_response_removes_legacy_region_review_tiles_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2144,7 +2136,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("declared_region_review", declared[0]["suggestion"])
             warnings = quality["granularity_warnings"]
             self.assertTrue(any(row["box_id"] == "TALL" for row in warnings))
-            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            summary = quality_summary_for(out_dir)
             self.assertIn("granularity_warnings", summary)
 
     def test_quality_report_flags_suspicious_crop_nobg_boundary_integrity(self) -> None:
@@ -2209,7 +2201,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("crop_nobg boundary issue", asset_review[0]["suggestion"])
             self.assertIn("Background/alpha edge differences alone are not actionable", asset_review[0]["suggestion"])
             self.assertTrue((out_dir / asset_review[0]["review_tile"]).exists())
-            summary = (out_dir / "quality_summary.txt").read_text(encoding="utf-8")
+            summary = quality_summary_for(out_dir)
             self.assertIn("asset_integrity_review", summary)
 
     def test_apply_response_rejects_simplified_icon_line_art(self) -> None:
@@ -2556,15 +2548,12 @@ class SkillExpertRunnerTest(unittest.TestCase):
             status = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["status"]
             self.assertEqual(status["mode"], "expert_applied")
             self.assertEqual(status["expert_response"], "expert_response.json")
-            self.assertIn("report", status["outputs"])
             self.assertIn("quality_report", status["outputs"])
             self.assertNotIn("pptx", status["outputs"])
             self.assertNotIn("pptx_trace", status["outputs"])
             self.assertFalse((out_dir / "output.pptx").exists())
             self.assertFalse((out_dir / "output.trace.json").exists())
-            report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("output.svg", report)
-            self.assertIn("skill_expert_model", report)
+            self.assertFalse((out_dir / "report.html").exists())
             quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
             self.assertEqual(quality["schema"], "happyfigure.edit.quality_report.v1")
             self.assertEqual(quality["component_count"], 1)
