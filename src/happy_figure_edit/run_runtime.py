@@ -23,6 +23,8 @@ DEFAULT_AGENT_IMAGE_MAX_BYTES = 2_500_000
 DEFAULT_AGENT_IMAGE_MAX_PIXELS = 2_200_000
 DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE = 1600
 DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE = 1200
+DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES = 250_000
+DEFAULT_AGENT_IMAGE_JPEG_QUALITY = 78
 RUN_STAGES = [
     "prepare",
     "segment-icons",
@@ -103,6 +105,10 @@ class DefaultHooks:
         workflow.package_run(run_dir, out_dir)
 
 
+def log_progress(message: str) -> None:
+    print(f"[hfe] {message}", file=sys.stderr, flush=True)
+
+
 def resolve_project_paths(
     *,
     image: Path | None,
@@ -133,37 +139,46 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
         raise ValueError("--image is required unless --resume is used with an existing evidence.json")
 
     if should_run_prepare(options, run_dir):
+        log_progress(f"prepare: {options.image}")
         hooks.prepare(options.image.expanduser().resolve(strict=True), run_dir)  # type: ignore[union-attr]
         record_stage(run_dir, manifest, "prepare", "complete")
     else:
+        log_progress("prepare: skipped existing evidence")
         record_stage(run_dir, manifest, "prepare", "skipped")
     if stop_at(options, "prepare"):
         return stop_result(run_dir, manifest, "prepare")
 
     if not (options.resume and (run_dir / "sam3" / "sam_icon_crops.json").is_file()):
+        log_progress("segment-icons: running SAM3 icon detection")
         hooks.segment_icons(run_dir)
         record_stage(run_dir, manifest, "segment-icons", "complete")
     else:
+        log_progress("segment-icons: skipped existing SAM3 icon candidates")
         record_stage(run_dir, manifest, "segment-icons", "skipped")
     if stop_at(options, "segment-icons"):
         return stop_result(run_dir, manifest, "segment-icons")
 
     if not (options.resume and (run_dir / "ocr" / "text_spans.json").is_file()):
+        log_progress("detect-text: running OCR text candidate detection")
         hooks.detect_text(run_dir)
         record_stage(run_dir, manifest, "detect-text", "complete")
     else:
+        log_progress("detect-text: skipped existing OCR text candidates")
         record_stage(run_dir, manifest, "detect-text", "skipped")
     if stop_at(options, "detect-text"):
         return stop_result(run_dir, manifest, "detect-text")
 
     if not (options.resume and (run_dir / "arrows" / "arrow_candidates.json").is_file()):
+        log_progress("detect-arrows: running SAM3 arrow/line/connector detection")
         hooks.detect_arrows(run_dir)
         record_stage(run_dir, manifest, "detect-arrows", "complete")
     else:
+        log_progress("detect-arrows: skipped existing arrow candidates")
         record_stage(run_dir, manifest, "detect-arrows", "skipped")
     if stop_at(options, "detect-arrows"):
         return stop_result(run_dir, manifest, "detect-arrows")
 
+    log_progress("summarize-candidates: writing candidate_summary.json and candidate_reference.png")
     summary_path = summarize_candidates(run_dir)
     reference_path = candidate_reference.write_candidate_reference(input_image_path(run_dir), run_dir)
     record_stage(
@@ -178,6 +193,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
 
     response_path = run_dir / "expert_response.json"
     if not response_path.is_file():
+        log_progress(f"reconstruct_draft: requesting model via {options.agent_mode}")
         model_result = run_model_stage("reconstruct_draft", options, run_dir, response_path)
         if model_result["status"] == "awaiting_model_response":
             record_stage(run_dir, manifest, "reconstruct_draft", "awaiting_model_response", model_result)
@@ -185,16 +201,19 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
             return finish_manifest(run_dir, manifest, "awaiting_model_response", model_result)
         record_stage(run_dir, manifest, "reconstruct_draft", "complete", model_result)
     else:
+        log_progress("reconstruct_draft: skipped existing expert_response.json")
         validate_model_response_shape(read_json(response_path), run_dir, "reconstruct_draft")
         record_stage(run_dir, manifest, "reconstruct_draft", "skipped", {"response": rel(run_dir, response_path)})
     if stop_at(options, "reconstruct_draft"):
         return stop_result(run_dir, manifest, "reconstruct_draft")
 
+    log_progress("apply: validating response and rendering SVG")
     hooks.apply(run_dir, response_path)
     record_stage(run_dir, manifest, "apply", "complete", {"response": rel(run_dir, response_path)})
     if stop_at(options, "apply"):
         return stop_result(run_dir, manifest, "apply")
 
+    log_progress("visual_revision: checking quality report")
     revision_result = run_visual_revision_loop(options, run_dir, response_path, hooks, manifest)
     if revision_result["status"] in {"awaiting_model_response", "revision_limit_reached"}:
         write_artifacts_index(run_dir, out_dir)
@@ -204,6 +223,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
 
     if out_dir is None:
         raise ValueError("--out-dir is required when running through package")
+    log_progress(f"package: writing delivery files to {out_dir}")
     hooks.package(run_dir, out_dir)
     record_stage(run_dir, manifest, "package", "complete", {"out_dir": str(out_dir)})
     result = {
@@ -383,6 +403,13 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
             max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
             max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
             min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
+            inline_original_max_bytes=int_setting(
+                stage_config,
+                "agent_image_inline_original_max_bytes",
+                "HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES",
+                DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
+            ),
+            jpeg_quality=int_setting(stage_config, "agent_image_jpeg_quality", "HFE_AGENT_IMAGE_JPEG_QUALITY", DEFAULT_AGENT_IMAGE_JPEG_QUALITY),
         )
     candidate_reference_visual_input = None
     candidate_reference_path = run_dir / "candidate_reference.png"
@@ -395,6 +422,13 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
             max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
             max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
             min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
+            inline_original_max_bytes=int_setting(
+                stage_config,
+                "agent_image_inline_original_max_bytes",
+                "HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES",
+                DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
+            ),
+            jpeg_quality=int_setting(stage_config, "agent_image_jpeg_quality", "HFE_AGENT_IMAGE_JPEG_QUALITY", DEFAULT_AGENT_IMAGE_JPEG_QUALITY),
         )
     payload = {
         "schema": "happyfigure.edit.agent_request.v1",
@@ -425,6 +459,8 @@ def build_model_visual_input(
     max_pixels: int = DEFAULT_AGENT_IMAGE_MAX_PIXELS,
     max_long_edge: int = DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE,
     min_long_edge: int = DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE,
+    inline_original_max_bytes: int = DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
+    jpeg_quality: int = DEFAULT_AGENT_IMAGE_JPEG_QUALITY,
 ) -> dict[str, Any]:
     image_path = image_path.expanduser().resolve()
     with Image.open(image_path) as image:
@@ -446,7 +482,7 @@ def build_model_visual_input(
             "min_long_edge": min_long_edge,
         },
     }
-    if original_bytes <= max_bytes and pixels <= max_pixels:
+    if original_bytes <= max_bytes and pixels <= max_pixels and original_bytes <= inline_original_max_bytes:
         return {
             **base,
             "kind": "original",
@@ -459,10 +495,10 @@ def build_model_visual_input(
 
     agent_images = run_dir / "agent_images"
     agent_images.mkdir(parents=True, exist_ok=True)
-    preview_path = agent_images / f"{stage}.png"
+    preview_path = agent_images / f"{stage}.jpg"
 
     if pixels <= max_pixels:
-        save_optimized_png(source, preview_path)
+        save_optimized_jpeg(source, preview_path, quality=jpeg_quality)
         optimized_bytes = preview_path.stat().st_size
         if optimized_bytes <= max_bytes:
             return {
@@ -479,7 +515,7 @@ def build_model_visual_input(
     while True:
         preview_size = scaled_size(width, height, target_long_edge)
         preview = source.resize(preview_size, resampling_filter())
-        save_optimized_png(preview, preview_path)
+        save_optimized_jpeg(preview, preview_path, quality=jpeg_quality)
         preview_bytes = preview_path.stat().st_size
         if preview_bytes <= max_bytes or target_long_edge <= min_long_edge:
             break
@@ -523,9 +559,10 @@ def scaled_size(width: int, height: int, target_long_edge: int) -> tuple[int, in
     return max(1, round(width * scale)), max(1, round(height * scale))
 
 
-def save_optimized_png(image: Image.Image, path: Path) -> None:
+def save_optimized_jpeg(image: Image.Image, path: Path, *, quality: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(path, format="PNG", optimize=True, compress_level=9)
+    rgb = image.convert("RGB")
+    rgb.save(path, format="JPEG", quality=max(35, min(95, quality)), optimize=True, progressive=True)
 
 
 def resampling_filter() -> int:
@@ -634,17 +671,19 @@ def call_openai(
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required for agent provider 'openai'.")
     request = read_json(request_path)
+    request_for_model = model_request_payload(request)
     content: list[dict[str, Any]] = [
         {
             "type": "input_text",
             "text": (
                 f"{request.get('prompt', '')}\n\n"
                 "Return the requested JSON only.\n\n"
-                f"Agent request:\n{json.dumps(request, ensure_ascii=False, indent=2)}"
+                f"Agent request:\n{json.dumps(request_for_model, ensure_ascii=False, separators=(',', ':'))}"
             ),
         }
     ]
-    for image in model_image_paths(request):
+    image_paths = model_image_paths(request)
+    for image in image_paths:
         content.append({"type": "input_image", "image_url": image_data_url(image)})
     body: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}]}
     if bool_setting(stage_config, "strict_response_schema", "HFE_STRICT_RESPONSE_SCHEMA", True):
@@ -670,6 +709,12 @@ def call_openai(
     retry_backoff = float_setting(stage_config, "retry_backoff_seconds", "HFE_API_RETRY_BACKOFF_SECONDS", 2.0)
     timeout = float_setting(stage_config, "api_timeout_seconds", "HFE_API_TIMEOUT_SECONDS", 180.0)
     http_call = http_post_json or (lambda call_url, call_body, call_headers: post_json(call_url, call_body, call_headers, timeout=timeout))
+    print(
+        f"[hfe api] calling Responses API stage={request.get('stage')} model={model} "
+        f"images={len(image_paths)} strict_schema={'text' in body} timeout={timeout:g}s",
+        file=sys.stderr,
+        flush=True,
+    )
     try:
         payload = call_openai_body(
             http_call,
@@ -691,6 +736,12 @@ def call_openai(
         )
     text = extract_response_text(payload)
     return json.loads(text)
+
+
+def model_request_payload(request: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(request)
+    payload.pop("prompt", None)
+    return payload
 
 
 class StrictResponseSchemaUnsupported(RuntimeError):

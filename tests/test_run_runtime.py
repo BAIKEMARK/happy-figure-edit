@@ -225,6 +225,34 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertTrue(preview.is_file())
             self.assertLess(preview.stat().st_size, original_bytes)
 
+    def test_model_visual_input_compresses_large_inline_png_to_jpeg_preview(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            image = root / "large.png"
+            Image.new("RGB", (700, 420), "white").save(image, compress_level=0)
+
+            visual = run_runtime.build_model_visual_input(
+                run_dir,
+                "reconstruct_draft",
+                image,
+                max_bytes=5_000_000,
+                max_pixels=700 * 420 + 1,
+                max_long_edge=1200,
+                min_long_edge=600,
+                inline_original_max_bytes=100_000,
+            )
+
+            self.assertEqual(visual["kind"], "optimized_original_size")
+            self.assertEqual(visual["preview_size"], [700, 420])
+            self.assertTrue(str(visual["image"]).endswith(".jpg"))
+            preview = run_dir / visual["image"]
+            self.assertTrue(preview.is_file())
+            self.assertLess(preview.stat().st_size, image.stat().st_size)
+
     def test_model_visual_input_downsamples_when_pixel_count_is_too_high(self) -> None:
         from happy_figure_edit import run_runtime
 
@@ -655,6 +683,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             message_content = body["input"][0]["content"]
             self.assertEqual(message_content[1]["type"], "input_image")
             self.assertIn("data:image/png;base64,", message_content[1]["image_url"])
+            self.assertEqual(message_content[0]["text"].count("Return JSON only."), 1)
+            self.assertNotIn('"prompt": "Return JSON only."', message_content[0]["text"])
             headers = captured["headers"]
             self.assertIsInstance(headers, dict)
             self.assertEqual(headers["Authorization"], "Bearer sk-test")
