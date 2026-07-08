@@ -15,16 +15,19 @@ REQUIRED_FILES = [
     "SKILL.md",
     "README.md",
     "pyproject.toml",
-    "references/asset_strategy.md",
-    "references/expert_response_contract.md",
-    "references/reconstruction_workflow.md",
+    "agents/openai.yaml",
+    "prompts/reconstruct_draft.md",
+    "prompts/visual_revision.md",
     "src/happy_figure_edit/cli.py",
 ]
 
 REQUIRED_COMMANDS = [
+    "run",
     "prepare",
     "segment-icons",
     "detect-text",
+    "detect-arrows",
+    "summarize-candidates",
     "apply",
     "asset-review",
     "package",
@@ -41,21 +44,28 @@ REQUIRED_TEXT = {
         "hfe apply",
         "hfe package",
         "ocr/text_spans.json",
+        "candidate_reference.png",
+        "agent_requests/*.json",
     ],
     "README.md": [
+        "hfe run",
         "hfe detect-text",
+        "hfe detect-arrows",
+        "candidate_reference.png",
         "ocr/text_spans.json",
         "quick_validate.py",
     ],
-    "references/reconstruction_workflow.md": [
-        "hfe detect-text",
-        "ocr/text_spans.json",
+    "prompts/reconstruct_draft.md": [
+        "JSON only",
+        "happyfigure.edit.expert_response.v1",
         "TXT_###",
+        "ARR_###",
+        "Do not redraw recognized SAM3 icon candidates as SVG",
     ],
-    "references/expert_response_contract.md": [
-        "source_candidate_ids",
-        "TXT_###",
-        "ocr/text_spans.json",
+    "prompts/visual_revision.md": [
+        "JSON only",
+        "happyfigure.edit.expert_response.v1",
+        "complete replacement",
     ],
 }
 

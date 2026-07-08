@@ -75,11 +75,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe prepare --image <absolute-image-path> --run-dir outputs/<image-stem>/work
    ```
 
-2. Open the original image with `view_image`, read `evidence.json`, then read:
-
-   - `references/reconstruction_workflow.md`
-   - `references/asset_strategy.md`
-   - `references/expert_response_contract.md`
+2. Open the original image with `view_image` and read `evidence.json` for exact canvas size. In host mode, `agent_requests/*.json` is the authoritative model request package; do not rely on a separate reference document path.
 
 3. Run required SAM3 icon detection:
 
@@ -87,7 +83,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe segment-icons --run-dir outputs/<image-stem>/work --prompts icon
    ```
 
-   `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. Missing `sam_icon_crops.json` is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write an empty `sam_icon_crops.json` or continue to `hfe apply`.
+   `sam3/sam_icon_crops.json` must exist before `hfe apply`, even when it contains an empty `elements` list. `sam3/sam_icon_text_risks.json` records OCR text-boundary hints around icon boxes. Missing `sam_icon_crops.json` is a hard workflow error. If `hfe segment-icons` fails because SAM3 model files or runtime assets are missing, stop and report the missing paths; do not hand-write an empty `sam_icon_crops.json` or continue to `hfe apply`.
 
 4. Run full-image OCR text candidate detection:
 
@@ -113,16 +109,19 @@ The manual sequence below remains the debugging path and is also the contract th
 
    This writes `candidate_summary.json` and `candidate_reference.png` for the fixed model stages. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to `candidate_summary.json.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
 
-7. Write `outputs/<image-stem>/work/expert_response.json`.
+7. Write `outputs/<image-stem>/work/expert_response.json` or `outputs/<image-stem>/work/agent_responses/reconstruct_draft.json`.
 
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable when they can be faithfully redrawn.
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.
    - SVG image hrefs must use `assets/<box_id>.png`; `hfe apply` creates those files from element bboxes.
+   - Small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges, miniature diagrams, and complex local graphics should normally be raster `crop` / `crop_nobg` assets.
+   - Use SVG only for broad structure: text, panels, arrows, connectors, borders, table lines, and simple primitive geometry.
+   - Do not redraw recognized SAM3 icon candidates as SVG. If SAM3 missed an icon, add it as `crop` or `crop_nobg`; do not convert missed icons to `svg_self_draw`.
    - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `ocr/text_spans.json`.
    - Use `source_candidate_ids: ["ARR_###"]` only when an arrow/connector candidate needs explicit intervention. The default path is automatic masked `crop_nobg` asset insertion by `hfe apply`; vector line/polyline output is a fallback, not the baseline.
    - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 
-7. Apply and review:
+8. Apply and review:
 
    ```bash
    hfe apply \
@@ -133,7 +132,7 @@ The manual sequence below remains the debugging path and is also the contract th
    Review the original image, regenerated `element_overlay.png`, `rendered.png`, `diff.png`, and `quality_summary.txt`. Inspect `granularity_warnings`, `declared_region_review`, and `unassigned_diff_regions` before relying on global pixel-diff scores. Re-run `hfe apply` after each expert response update.
    If model revision is needed, follow `prompts/visual_revision.md` and write a complete replacement `expert_response.json`, not a patch.
 
-8. Optional non-SAM3 crop review:
+9. Optional non-SAM3 crop review:
 
    ```bash
    hfe asset-review --run-dir outputs/<image-stem>/work --prepare
@@ -142,9 +141,13 @@ The manual sequence below remains the debugging path and is also the contract th
      --decisions outputs/<image-stem>/work/asset_ai_decisions.json
    ```
 
-   Use Asset Review only as debugging for non-SAM3 crop assets. Do not use it as a required gate for SAM3 icons.
+   Use Asset Review only as debugging for non-SAM3 crop assets. Do not use it as a required gate for SAM3 icons. `--prepare` writes `asset_review_top10_contact.png` and `asset_ai_review_request.json`; the reviewed decisions are written to `asset_ai_review.json`. The contact sheet should show only the candidate number, `box_id`, and visual comparison panels. Use these verdicts only for crop-integrity debugging:
+   - `actual_clipped`: the visible asset is cut off
+   - `over_includes_text`: a label or other readable text is inside the asset
+   - `over_includes_neighbor`: a nearby line, arrow, border, icon, or panel fragment is inside the asset
+   - `acceptable_crop`: the asset is visually complete
 
-9. Package only after SVG review is acceptable:
+10. Package only after SVG review is acceptable:
 
    ```bash
    hfe package --run-dir outputs/<image-stem>/work --out-dir outputs/<image-stem>/delivery

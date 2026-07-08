@@ -339,14 +339,13 @@ class SkillExpertRunnerTest(unittest.TestCase):
         self.assertEqual(result.getpixel((896, 0))[3], 191)
 
     def test_prompt_templates_exist(self) -> None:
-        references_dir = ROOT / "references"
+        prompts_dir = ROOT / "prompts"
         expected = {
-            "asset_strategy.md": ["原图结构", "element_analysis.json", "svg_self_draw"],
-            "expert_response_contract.md": ["output.svg", "viewBox", "PPTX"],
-            "reconstruction_workflow.md": ["sam_icon_crops.json", "Asset Review", "element_overlay.png"],
+            "reconstruct_draft.md": ["happyfigure.edit.expert_response.v1", "svg_self_draw", "SAM_ICON"],
+            "visual_revision.md": ["complete replacement", "quality_report.json", "ARR_###"],
         }
         for filename, required_texts in expected.items():
-            text = (references_dir / filename).read_text(encoding="utf-8")
+            text = (prompts_dir / filename).read_text(encoding="utf-8")
             for required in required_texts:
                 self.assertIn(required, text)
 
@@ -2925,14 +2924,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
 
     def test_skill_document_preserves_sam3_and_makes_asset_review_optional(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-        workflow_ref = (ROOT / "references" / "reconstruction_workflow.md").read_text(encoding="utf-8")
-        combined = skill + "\n" + workflow_ref
         for required in [
-            "RapidOCR local text-boundary hint around SAM3 icon boxes",
+            "agent_requests/*.json` is the authoritative model request package",
             "sam_icon_text_risks.json",
-            "merged into `element_analysis.elements` as locked `crop_nobg` image assets",
-            "text fully inside an icon/logo remains part of the cropped asset by default",
-            "keeps the corrected bbox locked",
+            "Text inside icon/logo bboxes",
+            "raster `crop` / `crop_nobg` assets",
             "Asset Review only as debugging for non-SAM3 crop assets",
             "hfe asset-review",
             "--prepare",
@@ -2945,7 +2941,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             "`acceptable_crop`: the asset is visually complete",
             "Use raster `crop` or `crop_nobg` assets for icons",
         ]:
-            self.assertIn(required, combined)
+            self.assertIn(required, skill)
         for forbidden in [
             "First review gate: Asset Review top 10",
             "review-ai-review",
@@ -2972,23 +2968,17 @@ class SkillExpertRunnerTest(unittest.TestCase):
     def test_prompts_forbid_svg_redraw_of_recognized_small_icons(self) -> None:
         combined = "\n".join(
             [
-                (ROOT / "references" / "asset_strategy.md").read_text(encoding="utf-8"),
-                (ROOT / "references" / "expert_response_contract.md").read_text(encoding="utf-8"),
+                (ROOT / "SKILL.md").read_text(encoding="utf-8"),
+                (ROOT / "prompts" / "reconstruct_draft.md").read_text(encoding="utf-8"),
             ]
         )
         for required in [
-            "小图标、logo、pictogram、文档符号、UI glyph、头像、徽章、缩略小图、复杂小图示",
-            "默认必须用截图资产表示",
-            "SVG 只用于大结构",
-            "禁止把已经识别的小 icon 转成可编辑 SVG",
-            "避免 `crop_nobg` 自动扩边吃进标签",
-            "正确修法是调 bbox 或改 `crop`/`crop_nobg` 策略",
-            "标签应拆成独立可编辑文字",
+            "Small icons, logos, pictograms, document symbols, UI glyphs, avatars, badges",
+            "Use SVG only for broad structure",
+            "Do not redraw recognized SAM3 icon candidates as SVG",
             "SAM3",
-            "VLM/agent",
-            "只补漏",
-            "补漏的 icon 也必须用 `crop` 或 `crop_nobg`",
-            "不要把 SAM3 漏检的 icon 改成 `svg_self_draw`",
+            "add it as `crop` or `crop_nobg`",
+            "do not convert missed icons to `svg_self_draw`",
         ]:
             self.assertIn(required, combined)
 

@@ -217,7 +217,7 @@ hfe summarize-candidates --run-dir outputs/example/work
 
 这一步会生成 `candidate_summary.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 JSON 里，避免遮挡原图。
 
-然后由 agent 根据原图和 `references/` 手写:
+然后由 agent 根据原图、`candidate_reference.png`、`candidate_summary.json` 和 `prompts/reconstruct_draft.md` 写:
 
 ```text
 outputs/example/work/expert_response.json
@@ -285,7 +285,6 @@ hfe package --run-dir outputs/example/work --out-dir outputs/example/delivery
 ├── agents/openai.yaml               # API 模式模型配置
 ├── prompts/                         # reconstruct_draft / visual_revision 模型提示词
 ├── tools/bootstrap_uv.py             # fresh clone 后用 uv 一键创建环境并安装
-├── references/                      # Agent 读图、元素策略、expert_response 契约
 ├── src/happy_figure_edit/           # 正式运行时代码
 │   ├── cli.py                       # hfe CLI
 │   ├── doctor.py                    # 安装/运行时依赖检查

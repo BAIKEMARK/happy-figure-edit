@@ -68,7 +68,7 @@ Important runtime boundary:
 Use these strategies:
 - Use `svg_self_draw` for editable text, boxes, manually drawn arrows, lines, panels, grouping frames, table lines, labels, and simple geometric diagrams.
 - Use `crop` or `crop_nobg` for icons, logos, pictograms, dense mini-illustrations, screenshots, photos, heatmaps, complex plots, and high-entropy local graphics.
-- SAM candidates are image assets by default and are auto-merged by hfe apply. Do not redraw SAM icons as SVG unless the candidate is clearly not an icon and is actually a simple editable shape.
+- SAM candidates are image assets by default and are auto-merged by hfe apply. Do not redraw recognized SAM3 icon candidates as SVG. If a SAM candidate is clearly not an icon and is actually a simple editable shape, explain that exception.
 - OCR candidates are evidence only. Do not blindly convert every OCR span into SVG text.
 - Arrow candidates are mask-backed visual evidence. Prefer relying on automatic ARR merge for recoverable arrows/connectors, and only draw an arrow manually when no candidate exists or the candidate is clearly wrong.
 - Use arrow candidates before attempting any hand-drawn connector geometry, but do not convert ARR candidates to vector geometry by default.
