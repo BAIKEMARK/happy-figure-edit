@@ -95,13 +95,14 @@ Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 2. 运行 `hfe prepare` 生成运行目录、基础证据和保守兜底产物。
 3. 必须运行 SAM3，生成 `sam3/sam_icon_crops.json`。
 4. 同步生成 `sam3/sam_icon_text_risks.json`，只提示 icon 附近的 OCR 文字边界风险。
-5. 运行 `hfe detect-text`，生成 `ocr/text_spans.json` 和 `ocr/text_overlay.png` 作为整图 OCR 文本候选证据层。
-6. 运行 `hfe detect-arrows`，生成 `arrows/arrow_candidates.json`、`arrows/arrow_overlay.png` 和 `arrows/clean_mask_overlay.png` 作为箭头/连接线候选证据层。
-7. 由 agent/VLM 结合 SAM3 候选、OCR 候选、箭头候选和原图视觉信息拆解元素，写入 `expert_response.json`。
-8. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` / `ARR_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
-9. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
-10. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
-11. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
+5. 运行 `hfe detect-text`，生成 `ocr/text_spans.json` 作为整图 OCR 文本候选证据层。
+6. 运行 `hfe detect-arrows`，生成 `arrows/arrow_candidates.json` 和 mask artifacts 作为箭头/连接线候选证据层。
+7. 运行 `hfe summarize-candidates`，生成 `candidate_summary.json` 和模型用主参考图 `candidate_reference.png`。
+8. 由 agent/VLM 结合原图、`candidate_reference.png`、SAM3 候选、OCR 候选和箭头候选拆解元素，写入 `expert_response.json`。
+9. 用 `hfe apply` 校验 JSON、合并并锁定 SAM3 icon 候选、校验 `TXT_###` / `ARR_###` 引用、生成 `output.svg`、裁剪资产和视觉差异报告。
+10. 看统一的 `element_overlay.png`、`rendered.png`、`diff.png` 和 `quality_summary.txt` 做整体视觉确认。
+11. `hfe asset-review` 只作为非 SAM3 crop 的可选调试工具，不再是打包前置关卡。
+12. SVG 确认可接受后，再用 `hfe package` 生成最终 `output.pptx` 和交付目录。
 
 如果必备模型、运行时文件、可执行程序或配置资产缺失，Codex 必须中断并报告具体缺失路径和失败命令，不能手写空 JSON、复用旧结果或继续后续步骤。依赖修好并重新跑成功后，才能继续 `apply` / `package`。
 
@@ -172,13 +173,11 @@ hfe detect-text --run-dir outputs/example/work
 
 ```bash
 hfe detect-text --run-dir outputs/example/work --text-score 0.5
-hfe detect-text --run-dir outputs/example/work --no-overlay
 ```
 
 这一步会生成:
 
 - `outputs/example/work/ocr/text_spans.json`: `TXT_###` 文本候选、bbox、polygon、置信度、估算字号/颜色和角色提示。
-- `outputs/example/work/ocr/text_overlay.png`: OCR 候选叠加图。
 
 OCR 是证据层，不是自动文字化流程。`inside_icon_or_logo` 默认保留在 icon/logo 截图资产里；短小纯数字会标记为 `tiny_numeric_candidate` 并从普通 label review 里降噪。如果某个数字确实是重要标签，agent 仍可手动引用对应 `TXT_###`。
 
@@ -192,14 +191,11 @@ hfe detect-arrows --run-dir outputs/example/work
 
 ```bash
 hfe detect-arrows --run-dir outputs/example/work --prompts arrow,line,connector
-hfe detect-arrows --run-dir outputs/example/work --no-overlay
 ```
 
 这一步会生成:
 
 - `outputs/example/work/arrows/arrow_candidates.json`: `ARR_###` 箭头/线/连接线候选、bbox、mask 路径，以及诊断用 polyline/marker/颜色/线宽估计。
-- `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图，标签显示 `ARR_###` 和 SAM3 score。
-- `outputs/example/work/arrows/clean_mask_overlay.png`: 所有 clean mask 半透明叠加图，用于检查 mask 清理质量。
 - `outputs/example/work/arrows/masks/*.png` 和 `clean_masks/*.png`: SAM3 mask 和传统算法清理后的 mask。
 
 箭头候选当前采用 mask-backed asset baseline。默认 SAM3 prompt 阈值是 `0.40`。`hfe apply` 会自动合并 `ARR_###` 候选为 locked `crop_nobg` 箭头资产，并插入 `assets/AUTO_ARR_###.png` 图像引用；这样优先保留原图里的箭头长度、轨迹、箭头头部和笔画质感。`polyline` / `marker` 字段只作为诊断和显式 fallback 证据，不是默认渲染路径。agent/VLM 只需要处理漏检、误检、候选取舍或语义说明；只有候选缺失或明显错误时才手画箭头。
@@ -210,7 +206,7 @@ hfe detect-arrows --run-dir outputs/example/work --no-overlay
 hfe summarize-candidates --run-dir outputs/example/work
 ```
 
-这一步会生成 `candidate_summary.json`，供 `reconstruct_draft` 模型阶段读取。
+这一步会生成 `candidate_summary.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 JSON 里，避免遮挡原图。
 
 然后由 agent 根据原图和 `references/` 手写:
 
@@ -229,13 +225,11 @@ hfe apply \
 成功后重点看这些文件:
 
 - `outputs/example/work/output.svg`: 可编辑 SVG。
+- `outputs/example/work/candidate_reference.png`: 模型用候选参考主图，短标签 `I###` / `A###` 对应 `candidate_summary.json` 的 `reference_label`；普通 OCR 文本不画在图上。
 - `outputs/example/work/element_overlay.png`: 元素框叠加图。
 - `outputs/example/work/sam3/sam_icon_text_risks.json`: RapidOCR 局部文字观察和明显跨边界风险提示。
 - `outputs/example/work/ocr/text_spans.json`: RapidOCR 整图文本候选，供 `source_candidate_ids` 引用。
-- `outputs/example/work/ocr/text_overlay.png`: 整图 OCR 候选叠加图。
 - `outputs/example/work/arrows/arrow_candidates.json`: 箭头/连接线候选，供 `ARR_###` 引用。
-- `outputs/example/work/arrows/arrow_overlay.png`: 箭头候选叠加图。
-- `outputs/example/work/arrows/clean_mask_overlay.png`: clean mask 汇总叠加图。
 - `outputs/example/work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
 - `outputs/example/work/report.html`: 便于浏览的结果报告。
 - `outputs/example/work/rendered.png`: SVG 渲染结果。

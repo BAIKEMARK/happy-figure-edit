@@ -120,7 +120,7 @@ class CliLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("--run-dir", result.stdout)
         self.assertIn("--text-score", result.stdout)
-        self.assertIn("--no-overlay", result.stdout)
+        self.assertNotIn("--no-overlay", result.stdout)
 
     def test_detect_arrows_help_is_available(self) -> None:
         result = self.run_module_cli("detect-arrows", "--help")
@@ -128,7 +128,7 @@ class CliLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("--run-dir", result.stdout)
         self.assertIn("--prompts", result.stdout)
-        self.assertIn("--no-overlay", result.stdout)
+        self.assertNotIn("--no-overlay", result.stdout)
 
     def test_run_help_is_available(self) -> None:
         result = self.run_module_cli("run", "--help")

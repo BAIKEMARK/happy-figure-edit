@@ -7,6 +7,7 @@ The JSON must use schema `happyfigure.edit.expert_response.v1` and must be direc
 
 You are given:
 - the visual input image, which may be the original image or a compressed/downsampled preview described by `visual_input`,
+- `candidate_reference.png`, usually sent as a second image and described by `candidate_reference_visual_input`,
 - `evidence.json` with exact canvas size,
 - SAM icon/logo candidates from `sam3/sam_icon_crops.json`,
 - OCR text candidates from `ocr/text_spans.json`,
@@ -21,6 +22,7 @@ Create one complete `expert_response.json` containing:
 
 Important runtime boundary:
 - `visual_input` may point to an optimized or downsampled preview image to keep API calls stable.
+- `candidate_reference.png` is the primary visual grounding map for model-readable structural candidates. It uses short labels: `I###` for SAM icon candidates and `A###` for arrow candidates. It may show `T###` only for OCR text-risk conflicts; ordinary OCR text remains in `candidate_summary.json` / `ocr/text_spans.json` to avoid covering the figure. Match visible short labels to `candidate_summary.json.reference_label`, then cite the real source ids such as `SAM_ICON_###`, `ARR_###`, or `TXT_###`.
 - Even when the visible image is downsampled, every bbox, SVG coordinate, width, height, and viewBox must use the original image coordinate system from `evidence.json`.
 - If estimating a position from a preview, convert it back to original pixels using `visual_input.scale_x` and `visual_input.scale_y`.
 - hfe apply automatically merges unchanged candidates from `sam3/sam_icon_crops.json` into `element_analysis.elements` as locked `crop_nobg` raster assets.

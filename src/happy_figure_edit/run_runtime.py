@@ -14,7 +14,7 @@ from typing import Any, Callable, Protocol
 from PIL import Image
 import yaml
 
-from . import workflow
+from . import candidate_reference, workflow
 from .segmentation import arrows, ocr_text, sam3
 
 
@@ -84,14 +84,17 @@ class DefaultHooks:
                 "icon",
             ]
             sam3.main()
+            candidate_reference.remove_legacy_overlays(run_dir)
         finally:
             sys.argv = old_argv
 
     def detect_text(self, run_dir: Path) -> None:
-        ocr_text.detect_text_spans(input_image_path(run_dir), run_dir)
+        ocr_text.detect_text_spans(input_image_path(run_dir), run_dir, write_overlay=False)
+        candidate_reference.remove_legacy_overlays(run_dir)
 
     def detect_arrows(self, run_dir: Path) -> None:
-        arrows.detect_arrow_candidates(input_image_path(run_dir), run_dir)
+        arrows.detect_arrow_candidates(input_image_path(run_dir), run_dir, write_overlay=False)
+        candidate_reference.remove_legacy_overlays(run_dir)
 
     def apply(self, run_dir: Path, response: Path) -> None:
         workflow.apply_expert_response(run_dir, response)
@@ -162,7 +165,14 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
         return stop_result(run_dir, manifest, "detect-arrows")
 
     summary_path = summarize_candidates(run_dir)
-    record_stage(run_dir, manifest, "summarize-candidates", "complete", {"output": rel(run_dir, summary_path)})
+    reference_path = candidate_reference.write_candidate_reference(input_image_path(run_dir), run_dir)
+    record_stage(
+        run_dir,
+        manifest,
+        "summarize-candidates",
+        "complete",
+        {"output": rel(run_dir, summary_path), "candidate_reference": rel(run_dir, reference_path)},
+    )
     if stop_at(options, "summarize-candidates"):
         return stop_result(run_dir, manifest, "summarize-candidates")
 
@@ -315,6 +325,18 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
             max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
             min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
         )
+    candidate_reference_visual_input = None
+    candidate_reference_path = run_dir / "candidate_reference.png"
+    if candidate_reference_path.is_file():
+        candidate_reference_visual_input = build_model_visual_input(
+            run_dir,
+            f"{stage}_candidate_reference",
+            candidate_reference_path,
+            max_bytes=int_setting(stage_config, "agent_image_max_bytes", "HFE_AGENT_IMAGE_MAX_BYTES", DEFAULT_AGENT_IMAGE_MAX_BYTES),
+            max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
+            max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
+            min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
+        )
     payload = {
         "schema": "happyfigure.edit.agent_request.v1",
         "stage": stage,
@@ -326,6 +348,7 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "run_dir": str(run_dir),
         "artifacts": artifacts,
         "visual_input": visual_input,
+        "candidate_reference_visual_input": candidate_reference_visual_input,
         "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
     }
     path = run_dir / "agent_requests" / f"{stage}.json"
@@ -480,6 +503,7 @@ def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
     artifacts: dict[str, Any] = {
         "evidence": artifact_ref(run_dir, "evidence.json"),
         "candidate_summary": artifact_ref(run_dir, "candidate_summary.json"),
+        "candidate_reference": artifact_ref(run_dir, "candidate_reference.png"),
         "sam_icon_crops": artifact_ref(run_dir, "sam3/sam_icon_crops.json"),
         "ocr_text_spans": artifact_ref(run_dir, "ocr/text_spans.json"),
         "arrow_candidates": artifact_ref(run_dir, "arrows/arrow_candidates.json"),
@@ -561,8 +585,7 @@ def call_openai(
             ),
         }
     ]
-    image = model_image_path(request)
-    if image is not None:
+    for image in model_image_paths(request):
         content.append({"type": "input_image", "image_url": image_data_url(image)})
     body: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}]}
     reasoning_effort = str(stage_config.get("model_reasoning_effort") or os.environ.get("HFE_MODEL_REASONING_EFFORT") or "").strip()
@@ -734,15 +757,31 @@ def image_data_url(path: Path) -> str:
     return f"data:{media};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
 
 
-def model_image_path(request: dict[str, Any]) -> Path | None:
+def model_image_paths(request: dict[str, Any]) -> list[Path]:
+    paths: list[Path] = []
+    for key in ["visual_input", "candidate_reference_visual_input"]:
+        path = visual_input_image_path(request, key)
+        if path is not None and path not in paths:
+            paths.append(path)
+    if paths:
+        return paths
+    fallback = original_artifact_image_path(request)
+    return [fallback] if fallback is not None else []
+
+
+def visual_input_image_path(request: dict[str, Any], key: str) -> Path | None:
     run_dir = Path(str(request.get("run_dir"))).expanduser() if request.get("run_dir") else None
-    visual_input = request.get("visual_input")
+    visual_input = request.get(key)
     if isinstance(visual_input, dict) and isinstance(visual_input.get("image"), str):
         path = Path(visual_input["image"]).expanduser()
         if not path.is_absolute() and run_dir is not None:
             path = run_dir / path
         if path.is_file():
             return path.resolve()
+    return None
+
+
+def original_artifact_image_path(request: dict[str, Any]) -> Path | None:
     artifacts = request.get("artifacts")
     image = artifacts.get("original_image") if isinstance(artifacts, dict) else None
     if isinstance(image, str):
@@ -841,6 +880,7 @@ def summarize_candidates(run_dir: Path) -> Path:
         "sam_icons": [
             {
                 "box_id": row.get("box_id"),
+                "reference_label": reference_label(row.get("box_id"), "I"),
                 "bbox": row.get("bbox"),
                 "score": row.get("score"),
                 "asset_strategy": row.get("asset_strategy", "crop_nobg"),
@@ -851,6 +891,7 @@ def summarize_candidates(run_dir: Path) -> Path:
         "ocr_text_spans": [
             {
                 "text_id": row.get("text_id"),
+                "reference_label": reference_label(row.get("text_id"), "T"),
                 "text": row.get("text"),
                 "bbox": row.get("bbox"),
                 "score": row.get("score"),
@@ -863,6 +904,7 @@ def summarize_candidates(run_dir: Path) -> Path:
         "arrow_candidates": [
             {
                 "arrow_id": row.get("arrow_id"),
+                "reference_label": reference_label(row.get("arrow_id"), "A"),
                 "bbox": row.get("bbox"),
                 "score": row.get("score"),
                 "polyline": row.get("polyline"),
@@ -886,6 +928,15 @@ def summarize_candidates(run_dir: Path) -> Path:
     path = run_dir / "candidate_summary.json"
     write_json(path, payload)
     return path
+
+
+def reference_label(source_id: Any, prefix: str) -> str | None:
+    if not isinstance(source_id, str) or not source_id:
+        return None
+    digits = "".join(ch for ch in source_id if ch.isdigit())
+    if not digits:
+        return None
+    return f"{prefix}{int(digits):03d}"
 
 
 def load_agent_config(path: Path | None) -> dict[str, Any]:
@@ -1015,6 +1066,7 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
     for rel_path in [
         "evidence.json",
         "candidate_summary.json",
+        "candidate_reference.png",
         "expert_response.json",
         "element_analysis.json",
         "output.svg",

@@ -25,7 +25,6 @@ Run `hfe segment-icons --run-dir outputs/<image-stem>_work --prompts icon` befor
 Run `hfe detect-text --run-dir outputs/<image-stem>_work` after SAM3 and before writing `expert_response.json`.
 
 - `ocr/text_spans.json` is a full-image RapidOCR candidate layer using `TXT_###` ids.
-- `ocr/text_overlay.png` is only for visual review of OCR candidates.
 - OCR is evidence, not an instruction to convert every detected string into SVG text.
 - Cite OCR evidence with `source_candidate_ids: ["TXT_###"]` on text elements when useful.
 - `inside_icon_or_logo` means the OCR text falls inside a SAM3 icon/logo bbox and remains part of the cropped asset by default.
@@ -35,8 +34,7 @@ Run `hfe detect-text --run-dir outputs/<image-stem>_work` after SAM3 and before 
 Run `hfe detect-arrows --run-dir outputs/<image-stem>_work` after OCR and before `hfe summarize-candidates`.
 
 - `arrows/arrow_candidates.json` is a SAM3 + traditional image processing candidate layer using `ARR_###` ids. The default SAM3 prompt confidence threshold is `0.40`.
-- `arrows/arrow_overlay.png` is for visual review of detected arrows, lines, and connectors; labels include the SAM3 score.
-- `arrows/clean_mask_overlay.png` shows all clean masks composited over the original image for mask-quality review.
+- `candidate_reference.png` is the unified pre-model candidate reference image. Its short labels `I###` / `A###` map to `candidate_summary.json.reference_label` and should be used with the real source ids such as `SAM_ICON_###` or `ARR_###`. Ordinary OCR text is kept in JSON to avoid covering the figure; `T###` is only drawn for OCR boundary-conflict risks.
 - Current baseline: `hfe apply` auto-merges ARR candidates into locked `kind: "arrow"` / `asset_strategy: "crop_nobg"` elements and inserts mask-backed transparent PNG assets. This is preferred because the real samples showed first-pass vectorization lost arrow length, trajectory, head shape, or stroke appearance.
 - The candidate `polyline`, marker, stroke, and width fields remain diagnostic/fallback evidence. They should not be treated as the default rendering path.
 - Cite arrow evidence with `source_candidate_ids: ["ARR_###"]` only when the model needs to force, suppress, replace, or explain a specific candidate. A human may still choose explicit `svg_self_draw + ARR_###` as a vector fallback for a simple arrow, but that is not the mainline workflow.

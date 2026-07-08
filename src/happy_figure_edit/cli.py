@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from . import doctor, run_runtime, runtime_setup, setup_rmbg, workflow
+from . import candidate_reference, doctor, run_runtime, runtime_setup, setup_rmbg, workflow
 from .segmentation import arrows, ocr_text, sam3
 
 
@@ -26,12 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
     detect_text = subparsers.add_parser("detect-text", help="Run full-image OCR text candidate detection for a run")
     detect_text.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
     detect_text.add_argument("--text-score", type=float, default=0.5, help="Minimum OCR confidence score")
-    detect_text.add_argument("--no-overlay", action="store_true", help="Do not write ocr/text_overlay.png")
 
     detect_arrows = subparsers.add_parser("detect-arrows", help="Run SAM3 arrow/line/connector candidate detection for a run")
     detect_arrows.add_argument("--run-dir", required=True, help="Existing run directory with evidence.json")
     detect_arrows.add_argument("--prompts", default=arrows.DEFAULT_ARROW_PROMPTS, help="Comma-separated SAM3 prompt texts")
-    detect_arrows.add_argument("--no-overlay", action="store_true", help="Do not write arrows/arrow_overlay.png")
 
     summarize = subparsers.add_parser("summarize-candidates", help="Summarize SAM/OCR candidates for model stages")
     summarize.add_argument("--run-dir", required=True, help="Existing run directory")
@@ -175,6 +173,7 @@ def _segment_icons(args: argparse.Namespace) -> int:
     try:
         sys.argv = ["hfe segment-icons", *sam_args]
         sam3.main()
+        candidate_reference.remove_legacy_overlays(run_dir)
         return 0
     except SystemExit as exc:
         return int(exc.code or 0)
@@ -189,14 +188,14 @@ def _detect_text(args: argparse.Namespace) -> int:
         image_path,
         run_dir,
         text_score=args.text_score,
-        write_overlay=not args.no_overlay,
+        write_overlay=False,
     )
     result = {
         "status": "ok",
         "text_spans": str(text_path),
-        "text_overlay": str(overlay_path) if overlay_path is not None else None,
         "span_count": len(payload.get("spans", [])) if isinstance(payload.get("spans"), list) else 0,
     }
+    candidate_reference.remove_legacy_overlays(run_dir)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
@@ -208,15 +207,14 @@ def _detect_arrows(args: argparse.Namespace) -> int:
         image_path,
         run_dir,
         prompts=args.prompts,
-        write_overlay=not args.no_overlay,
+        write_overlay=False,
     )
     result = {
         "status": "ok",
         "arrow_candidates": str(candidates_path),
-        "arrow_overlay": str(overlay_path) if overlay_path is not None else None,
-        "clean_mask_overlay": str(run_dir / "arrows" / "clean_mask_overlay.png") if not args.no_overlay else None,
         "candidate_count": len(payload.get("candidates", [])) if isinstance(payload.get("candidates"), list) else 0,
     }
+    candidate_reference.remove_legacy_overlays(run_dir)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
@@ -224,7 +222,13 @@ def _detect_arrows(args: argparse.Namespace) -> int:
 def _summarize_candidates(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
     path = run_runtime.summarize_candidates(run_dir)
-    print(json.dumps({"status": "ok", "candidate_summary": str(path)}, ensure_ascii=False))
+    reference_path = candidate_reference.write_candidate_reference(_segment_image_path(run_dir), run_dir)
+    print(
+        json.dumps(
+            {"status": "ok", "candidate_summary": str(path), "candidate_reference": str(reference_path)},
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
@@ -280,7 +284,7 @@ def _print_status(run_dir: Path) -> int:
             "quality_report": (run_dir / "quality_report.json").is_file(),
             "element_overlay": (run_dir / "element_overlay.png").is_file(),
             "ocr_text_spans": (run_dir / "ocr" / "text_spans.json").is_file(),
-            "ocr_text_overlay": (run_dir / "ocr" / "text_overlay.png").is_file(),
+            "candidate_reference": (run_dir / "candidate_reference.png").is_file(),
         },
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -95,7 +95,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-text --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `ocr/text_spans.json` and `ocr/text_overlay.png`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
+   This writes `ocr/text_spans.json`. Treat OCR as an evidence layer for `expert_response.json`; do not automatically convert every OCR result into SVG text. Text inside icon/logo bboxes and tiny numeric OCR candidates are suppressed from normal label review by default.
 
 5. Run arrow/line/connector candidate detection:
 
@@ -103,7 +103,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-arrows --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `arrows/arrow_candidates.json`, `arrows/arrow_overlay.png`, `arrows/clean_mask_overlay.png`, and mask artifacts. Default SAM3 prompt threshold is `0.40`. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
+   This writes `arrows/arrow_candidates.json` and mask artifacts. Default SAM3 prompt threshold is `0.40`. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
 
 6. Summarize deterministic candidates:
 
@@ -111,7 +111,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe summarize-candidates --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `candidate_summary.json` for the fixed model stages.
+   This writes `candidate_summary.json` and `candidate_reference.png` for the fixed model stages. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to `candidate_summary.json.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
 
 7. Write `outputs/<image-stem>/work/expert_response.json`.
 
