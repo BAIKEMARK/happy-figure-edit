@@ -233,7 +233,8 @@ hfe apply \
 - `outputs/example/work/candidate_reference.png`: 模型用候选参考主图，短标签 `I###` / `A###` 对应请求内 candidate summary 的 `reference_label`；普通 OCR 文本不画在图上。
 - `outputs/example/work/element_overlay.png`: 元素框叠加图。
 - `outputs/example/work/asset_review_top10_contact.png`: 可选的 `hfe asset-review --prepare` 非 SAM3 资产调试 contact sheet。
-- `outputs/example/work/report.html`: 便于浏览的结果报告。
+- `outputs/example/work/report.html`: 便于浏览的视觉结果报告，只保留核心图片和短质量摘要。
+- `outputs/example/work/report_details.txt`: 机器诊断详情，包括依赖检查、diff region、crop repair、状态、元素分析和完整质量报告。
 - `outputs/example/work/rendered.png`: SVG 渲染结果。
 - `outputs/example/work/diff.png`: 原图与渲染图的差异。
 - `outputs/example/work/quality_summary.txt`: 优先阅读的短质量摘要。

@@ -1238,7 +1238,7 @@ def report_relative_refs(path: Path) -> list[str]:
     if not path.is_file():
         return []
     html = path.read_text(encoding="utf-8")
-    refs = re.findall(r'(?:src|data)="([^"]+)"', html)
+    refs = re.findall(r'(?:src|data|href)="([^"]+)"', html)
     return [
         ref
         for ref in refs
@@ -1661,21 +1661,59 @@ def write_report(out_dir: Path) -> Path:
     crop_repair_text = read_text_if_exists(out_dir / "crop_repair_report.json", "crop_repair_report.json not found.")
     top_diff_text = top_component_diff_text(out_dir / "quality_report.json")
     diff_region_text = actionable_diff_region_text(out_dir / "quality_report.json")
-    asset_review_tiles_html = asset_review_tiles_html_text(out_dir / "quality_report.json")
+    details_path = write_report_details(
+        out_dir,
+        input_asset=input_asset,
+        report_dependencies=report_dependency_text(out_dir, input_asset),
+        top_diffs=top_diff_text,
+        actionable_diff_regions=diff_region_text,
+        crop_repair=crop_repair_text,
+        status=status_text,
+        element_analysis=analysis_text,
+        quality_report=quality_text,
+    )
     html = report_template_text()
     html = (
         html.replace("__INPUT_ASSET__", escape(input_asset))
-        .replace("__REPORT_DEPENDENCIES__", escape(report_dependency_text(out_dir, input_asset)))
-        .replace("__TOP_DIFFS__", escape(top_diff_text))
-        .replace("__ACTIONABLE_DIFF_REGIONS__", escape(diff_region_text))
-        .replace("__ASSET_REVIEW_TILES__", asset_review_tiles_html)
-        .replace("__STATUS__", escape(status_text))
-        .replace("__ANALYSIS__", escape(analysis_text))
-        .replace("__QUALITY__", escape(quality_text))
         .replace("__QUALITY_SUMMARY__", escape(quality_summary_text))
-        .replace("__CROP_REPAIR__", escape(crop_repair_text))
     )
     path.write_text(html, encoding="utf-8")
+    if not details_path.is_file():
+        raise RuntimeError(f"report details were not written: {details_path}")
+    return path
+
+
+def write_report_details(
+    out_dir: Path,
+    *,
+    input_asset: str,
+    report_dependencies: str,
+    top_diffs: str,
+    actionable_diff_regions: str,
+    crop_repair: str,
+    status: str,
+    element_analysis: str,
+    quality_report: str,
+) -> Path:
+    path = out_dir / "report_details.txt"
+    sections = [
+        ("Report Dependencies", report_dependencies),
+        ("Top Component Diffs", top_diffs),
+        ("Actionable Diff Regions", actionable_diff_regions),
+        ("Crop Repair", crop_repair),
+        ("Status", status),
+        ("Element Analysis", element_analysis),
+        ("Quality Report", quality_report),
+    ]
+    lines = [
+        "Happy Figure Edit Detailed Diagnostics",
+        f"Input asset: {input_asset}",
+        "",
+        "This file contains machine-oriented diagnostics removed from report.html.",
+    ]
+    for title, body in sections:
+        lines.extend(["", f"## {title}", body.rstrip() or "(empty)"])
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return path
 
 

@@ -538,7 +538,10 @@ class SkillExpertRunnerTest(unittest.TestCase):
             )
             report = (out_dir / "report.html").read_text(encoding="utf-8")
             self.assertIn("element_overlay.png", report)
-            self.assertIn("Report Dependencies", report)
+            self.assertIn("report_details.txt", report)
+            self.assertNotIn("Report Dependencies", report)
+            details = (out_dir / "report_details.txt").read_text(encoding="utf-8")
+            self.assertIn("Report Dependencies", details)
             self.assertTrue((out_dir / "quality_report.json").exists())
             self.assertTrue((out_dir / "quality_summary.txt").exists())
             with Image.open(out_dir / "element_overlay.png") as overlay:
@@ -1513,6 +1516,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 "element_overlay.png",
                 "rendered.png",
                 "diff.png",
+                "report_details.txt",
                 "run_status.json",
                 "assets/attention__nano-banana-pro.png",
             ]:
@@ -1534,7 +1538,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assert_pptx_has_no_raster_media(delivery_dir / "output.pptx")
 
             html = (delivery_dir / "report.html").read_text(encoding="utf-8")
-            refs = re.findall(r'(?:src|data)="([^"]+)"', html)
+            refs = re.findall(r'(?:src|data|href)="([^"]+)"', html)
             for ref in refs:
                 if ref.startswith(("http://", "https://", "data:", "file://", "#")):
                     continue
@@ -1951,8 +1955,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertTrue(unassigned)
             self.assertIn("missing_text_or_unmodeled_element", unassigned[0]["suggestion"])
             report = (out_dir / "report.html").read_text(encoding="utf-8")
-            self.assertIn("Actionable Diff Regions", report)
-            self.assertIn("missing_text_or_unmodeled_element", report)
+            self.assertIn("report_details.txt", report)
+            self.assertNotIn("Actionable Diff Regions", report)
+            details = (out_dir / "report_details.txt").read_text(encoding="utf-8")
+            self.assertIn("Actionable Diff Regions", details)
+            self.assertIn("missing_text_or_unmodeled_element", details)
             self.assertTrue((out_dir / "quality_summary.txt").exists())
             self.assertNotIn("review_tiles", quality)
             self.assertNotIn("Region Review Tiles", report)
