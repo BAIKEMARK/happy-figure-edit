@@ -298,7 +298,7 @@ def quality_requests_revision(run_dir: Path) -> bool:
 def run_model_stage(stage: str, options: RunOptions, run_dir: Path, response_path: Path) -> dict[str, Any]:
     request_path = write_agent_request(stage, options, run_dir)
     if options.agent_mode == "host":
-        host_response = run_dir / "agent_responses" / f"{stage}.json"
+        host_response = model_response_path(run_dir, stage)
         if not host_response.is_file():
             return {
                 "status": "awaiting_model_response",
@@ -317,9 +317,29 @@ def run_model_stage(stage: str, options: RunOptions, run_dir: Path, response_pat
     return {"status": "complete", "mode": "api", "stage": stage, "response": rel(run_dir, response_path)}
 
 
+def model_dir(run_dir: Path) -> Path:
+    return run_dir / "model"
+
+
+def model_request_path(run_dir: Path, stage: str) -> Path:
+    return model_dir(run_dir) / "requests" / f"{stage}.json"
+
+
+def model_response_path(run_dir: Path, stage: str) -> Path:
+    return model_dir(run_dir) / "responses" / f"{stage}.json"
+
+
+def model_images_dir(run_dir: Path) -> Path:
+    return model_dir(run_dir) / "images"
+
+
+def model_api_calls_path(run_dir: Path) -> Path:
+    return model_dir(run_dir) / "api_calls.jsonl"
+
+
 def write_valid_model_response(stage: str, response: dict[str, Any], run_dir: Path, response_path: Path) -> None:
-    response_copy = run_dir / "agent_responses" / f"{stage}.json"
-    invalid_copy = run_dir / "agent_responses" / f"{stage}.invalid.json"
+    response_copy = model_response_path(run_dir, stage)
+    invalid_copy = model_response_path(run_dir, f"{stage}.invalid")
     response_copy.parent.mkdir(parents=True, exist_ok=True)
     try:
         validate_model_response_shape(response, run_dir, stage)
@@ -445,7 +465,7 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "candidate_reference_visual_input": candidate_reference_visual_input,
         "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
     }
-    path = run_dir / "agent_requests" / f"{stage}.json"
+    path = model_request_path(run_dir, stage)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, payload)
     return path
@@ -494,9 +514,9 @@ def build_model_visual_input(
             "scale_y": 1.0,
         }
 
-    agent_images = run_dir / "agent_images"
-    agent_images.mkdir(parents=True, exist_ok=True)
-    preview_path = agent_images / f"{stage}.jpg"
+    model_images = model_images_dir(run_dir)
+    model_images.mkdir(parents=True, exist_ok=True)
+    preview_path = model_images / f"{stage}.jpg"
 
     if pixels <= max_pixels:
         save_optimized_jpeg(source, preview_path, quality=jpeg_quality)
@@ -1100,7 +1120,9 @@ def append_api_call(
     }
     if error:
         record["error"] = error
-    with (run_dir / "api_calls.jsonl").open("a", encoding="utf-8") as handle:
+    path = model_api_calls_path(run_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
@@ -1350,13 +1372,33 @@ def input_image_path(run_dir: Path) -> Path:
 
 
 def load_manifest(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / "run_manifest.json"
+    record = load_run_record(run_dir)
+    manifest = record.get("manifest")
+    if isinstance(manifest, dict):
+        return manifest
+    return {"schema": "happyfigure.edit.run_manifest.v1", "status": "running", "stages": []}
+
+
+def load_run_record(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "run.json"
     if path.is_file():
         try:
-            return read_json(path)
+            payload = read_json(path)
+            if isinstance(payload, dict):
+                return payload
         except Exception:
             pass
-    return {"schema": "happyfigure.edit.run_manifest.v1", "status": "running", "stages": []}
+    return {"schema": "happyfigure.edit.run.v1"}
+
+
+def write_run_manifest(run_dir: Path, manifest: dict[str, Any]) -> None:
+    record = load_run_record(run_dir)
+    record["schema"] = "happyfigure.edit.run.v1"
+    record["manifest"] = manifest
+    write_json(run_dir / "run.json", record)
+    stale = run_dir / "run_manifest.json"
+    if stale.exists():
+        stale.unlink()
 
 
 def record_stage(
@@ -1372,14 +1414,14 @@ def record_stage(
         manifest["stages"] = stages
     stages.append({"name": name, "status": status, "time": timestamp(), "details": details or {}})
     manifest["status"] = "running"
-    write_json(run_dir / "run_manifest.json", manifest)
+    write_run_manifest(run_dir, manifest)
 
 
 def finish_manifest(run_dir: Path, manifest: dict[str, Any], status: str, result: dict[str, Any]) -> dict[str, Any]:
     manifest["status"] = status
     manifest["result"] = result
     manifest["updated_at"] = timestamp()
-    write_json(run_dir / "run_manifest.json", manifest)
+    write_run_manifest(run_dir, manifest)
     return result
 
 
@@ -1397,13 +1439,12 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
         "quality_report.json",
         "quality_summary.txt",
         "generated_assets.json",
-        "api_calls.jsonl",
-        "run_manifest.json",
+        "run.json",
     ]:
         path = run_dir / rel_path
         if path.exists():
             entries.append({"path": rel_path, "kind": artifact_kind(path), "size_bytes": path.stat().st_size})
-    for folder in ["sam3", "ocr", "arrows", "agent_images", "agent_requests", "agent_responses", "assets"]:
+    for folder in ["sam3", "ocr", "arrows", "model", "assets"]:
         base = run_dir / folder
         if not base.exists():
             continue

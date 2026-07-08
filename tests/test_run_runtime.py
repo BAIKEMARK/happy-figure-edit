@@ -82,7 +82,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "awaiting_model_response")
-            request_path = run_dir / "agent_requests" / "reconstruct_draft.json"
+            request_path = run_dir / "model" / "requests" / "reconstruct_draft.json"
             self.assertTrue(request_path.is_file())
             request = json.loads(request_path.read_text(encoding="utf-8"))
             self.assertEqual(request["stage"], "reconstruct_draft")
@@ -92,7 +92,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertTrue((run_dir / "candidate_reference.png").is_file())
             self.assertIsInstance(request.get("candidate_reference_visual_input"), dict)
             self.assertFalse((run_dir / "expert_response.json").exists())
-            manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+            run_record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            manifest = run_record["manifest"]
             self.assertEqual(manifest["status"], "awaiting_model_response")
             self.assertIn("reconstruct_draft", [stage["name"] for stage in manifest["stages"]])
 
@@ -119,7 +120,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "awaiting_model_response")
-            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            request = json.loads((run_dir / "model" / "requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             embedded = request["embedded_artifacts"]
             self.assertEqual(embedded["candidates"]["sam_icons"][0]["box_id"], "SAM_ICON_001")
             self.assertEqual(embedded["candidates"]["ocr_text_spans"][0]["text_id"], "TXT_001")
@@ -159,7 +160,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "awaiting_model_response")
-            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            request = json.loads((run_dir / "model" / "requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             contract = request["runtime_contract"]
             self.assertTrue(contract["sam_icon_crops_auto_merged_by_apply"])
             self.assertTrue(contract["arrow_candidates_auto_merged_as_masked_assets_by_apply"])
@@ -190,14 +191,14 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "awaiting_model_response")
-            request = json.loads((run_dir / "agent_requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
+            request = json.loads((run_dir / "model" / "requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             visual = request["visual_input"]
             self.assertEqual(visual["kind"], "original")
             self.assertEqual(visual["original_size"], [80, 60])
             self.assertEqual(visual["preview_size"], [80, 60])
             self.assertEqual(visual["scale_x"], 1.0)
             self.assertEqual(visual["scale_y"], 1.0)
-            self.assertFalse((run_dir / "agent_images").exists())
+            self.assertFalse((run_dir / "model" / "images").exists())
 
     def test_model_visual_input_optimizes_same_size_before_resizing(self) -> None:
         from happy_figure_edit import run_runtime
@@ -333,7 +334,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
                 hooks=hooks,
             )
             self.assertEqual(first["status"], "awaiting_model_response")
-            response_dir = run_dir / "agent_responses"
+            response_dir = run_dir / "model" / "responses"
             response_dir.mkdir(parents=True)
             write_json(response_dir / "reconstruct_draft.json", minimal_expert_response(80, 60))
 
@@ -355,7 +356,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertTrue((run_dir / "output.svg").is_file())
             self.assertTrue((out_dir / "output.pptx").is_file())
             self.assertEqual(hooks.calls, ["prepare", "segment-icons", "detect-text", "detect-arrows", "apply", "package"])
-            self.assertFalse((run_dir / "api_calls.jsonl").exists())
+            self.assertFalse((run_dir / "model" / "api_calls.jsonl").exists())
             index = json.loads((run_dir / "artifacts_index.json").read_text(encoding="utf-8"))
             refs = {artifact["path"] for artifact in index["artifacts"]}
             self.assertIn("candidates.json", refs)
@@ -395,7 +396,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertFalse((run_dir / "arrows" / "arrow_candidates.json").exists())
             candidates = json.loads((run_dir / "candidates.json").read_text(encoding="utf-8"))
             self.assertIn("arrow_candidates", candidates)
-            self.assertFalse((run_dir / "agent_requests").exists())
+            self.assertFalse((run_dir / "model" / "requests").exists())
 
     def test_host_visual_revision_awaits_response_before_package(self) -> None:
         from happy_figure_edit import run_runtime
@@ -429,7 +430,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
 
             self.assertEqual(result["status"], "awaiting_model_response")
             self.assertEqual(result["stage"], "visual_revision")
-            self.assertTrue((run_dir / "agent_requests" / "visual_revision.json").is_file())
+            self.assertTrue((run_dir / "model" / "requests" / "visual_revision.json").is_file())
             self.assertFalse((out_dir / "output.pptx").exists())
             self.assertEqual(hooks.calls, ["apply"])
 
@@ -448,7 +449,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             hooks.detect_text(run_dir)
             hooks.detect_arrows(run_dir)
             write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
-            response_dir = run_dir / "agent_responses"
+            response_dir = run_dir / "model" / "responses"
             response_dir.mkdir(parents=True)
             write_json(response_dir / "visual_revision.json", minimal_expert_response(80, 60))
             config = root / "agent.yaml"
@@ -571,7 +572,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
                 run_runtime.call_model_provider = original_call  # type: ignore[assignment]
 
             self.assertFalse(response_path.exists())
-            self.assertTrue((run_dir / "agent_responses" / "reconstruct_draft.invalid.json").is_file())
+            self.assertTrue((run_dir / "model" / "responses" / "reconstruct_draft.invalid.json").is_file())
 
     def test_openai_config_missing_model_env_fails_before_network(self) -> None:
         from happy_figure_edit import run_runtime

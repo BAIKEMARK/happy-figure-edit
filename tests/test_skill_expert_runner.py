@@ -404,7 +404,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertFalse((out_dir / "output.pptx").exists())
             self.assertFalse((out_dir / "output.trace.json").exists())
 
-            status = json.loads((out_dir / "run_status.json").read_text(encoding="utf-8"))
+            status = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["status"]
             self.assertEqual(status["status"], "ok")
             self.assertEqual(
                 sorted(status["outputs"]),
@@ -1517,7 +1517,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
                 "rendered.png",
                 "diff.png",
                 "report_details.txt",
-                "run_status.json",
+                "run.json",
                 "assets/attention__nano-banana-pro.png",
             ]:
                 self.assertTrue((delivery_dir / required).exists(), required)
@@ -1745,7 +1745,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("figma/output.figma.svg", manifest["copied"])
             self.assertIn("figma/figma_payload.json", manifest["copied"])
 
-            status = json.loads((delivery_dir / "run_status.json").read_text(encoding="utf-8"))
+            status = json.loads((delivery_dir / "run.json").read_text(encoding="utf-8"))["status"]
             self.assertEqual(status["outputs"]["figma_svg"], "figma/output.figma.svg")
             self.assertEqual(status["outputs"]["figma_payload"], "figma/figma_payload.json")
 
@@ -1832,7 +1832,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             generated = json.loads((out_dir / "generated_assets.json").read_text(encoding="utf-8"))
             self.assertEqual(generated["assets"]["IMG001"]["path"], "assets/IMG001.png")
             self.assertEqual(generated["assets"]["I001"]["path"], "assets/I001.png")
-            status = json.loads((out_dir / "run_status.json").read_text(encoding="utf-8"))
+            status = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["status"]
             self.assertIn("generated_assets", status["outputs"])
 
     def test_apply_response_uses_copied_input_asset_after_original_is_removed(self) -> None:
@@ -2553,7 +2553,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn("Transformer Technical Route Map", svg_text)
             self.assertNotIn("attention__nano-banana-pro.png", svg_text)
 
-            status = json.loads((out_dir / "run_status.json").read_text(encoding="utf-8"))
+            status = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["status"]
             self.assertEqual(status["mode"], "expert_applied")
             self.assertEqual(status["expert_response"], "expert_response.json")
             self.assertIn("report", status["outputs"])
@@ -2932,7 +2932,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
     def test_skill_document_preserves_sam3_and_makes_asset_review_optional(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in [
-            "agent_requests/*.json` is the authoritative model request package",
+            "model/requests/*.json` is the authoritative model request package",
             "candidates.json",
             "Text inside icon/logo bboxes",
             "raster `crop` / `crop_nobg` assets",

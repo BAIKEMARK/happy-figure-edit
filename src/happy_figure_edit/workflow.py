@@ -117,7 +117,7 @@ def main() -> int:
             Path(args.run_dir).expanduser().resolve(strict=True),
             Path(args.response).expanduser().resolve(strict=True),
         )
-        print(json.dumps({"status": "ok", "run_status": str(status_path)}, ensure_ascii=False))
+        print(json.dumps({"status": "ok", "run": str(status_path)}, ensure_ascii=False))
         return 0
 
     parser = argparse.ArgumentParser(description="Run Happy Figure Edit Skill Expert MVP")
@@ -150,7 +150,7 @@ def main() -> int:
         },
     )
 
-    print(json.dumps({"status": "ok", "run_status": str(status_path)}, ensure_ascii=False))
+    print(json.dumps({"status": "ok", "run": str(status_path)}, ensure_ascii=False))
     return 0
 
 
@@ -998,7 +998,7 @@ def package_run(run_dir: Path, out_dir: Path, basename: str | None = None) -> Pa
     copied: list[str] = []
     for filename in [
         "report.html",
-        "run_status.json",
+        "run.json",
         "output.svg",
         "output.pptx",
     ]:
@@ -1048,6 +1048,8 @@ def remove_stale_work_only_delivery_files(out_dir: Path) -> None:
         "element_analysis.json",
         "expert_response.json",
         "output.trace.json",
+        "run_status.json",
+        "run_manifest.json",
     ]:
         path = out_dir / filename
         if path.is_file():
@@ -1654,7 +1656,7 @@ def write_report(out_dir: Path) -> Path:
                 input_asset = artifacts["input_asset"]
         except Exception:
             input_asset = "assets/attention__nano-banana-pro.png"
-    status_text = read_text_if_exists(out_dir / "run_status.json", "run_status.json will be available after status is written.")
+    status_text = read_run_status_text(out_dir)
     analysis_text = read_text_if_exists(out_dir / "element_analysis.json", "element_analysis.json not found.")
     quality_text = read_text_if_exists(out_dir / "quality_report.json", "quality_report.json not found.")
     quality_summary_text = read_text_if_exists(out_dir / "quality_summary.txt", "quality_summary.txt not found.")
@@ -3290,7 +3292,6 @@ def write_status(
     expert_response: Path | None = None,
     notes: list[str] | None = None,
 ) -> Path:
-    path = out_dir / "run_status.json"
     payload = {
         "schema": "happyfigure.edit.skill_run_status.v1",
         "status": "ok",
@@ -3303,10 +3304,45 @@ def write_status(
     }
     if expert_response is not None:
         payload["expert_response"] = rel(out_dir, expert_response)
-    write_json(path, payload)
+    path = write_run_status(out_dir, payload)
     if "report" in outputs:
         write_report(out_dir)
     return path
+
+
+def read_run_record(out_dir: Path) -> dict[str, Any]:
+    path = out_dir / "run.json"
+    if path.is_file():
+        try:
+            payload = read_json(path)
+            if isinstance(payload, dict):
+                return payload
+        except Exception:
+            pass
+    return {"schema": "happyfigure.edit.run.v1"}
+
+
+def write_run_status(out_dir: Path, status: dict[str, Any]) -> Path:
+    record = read_run_record(out_dir)
+    record["schema"] = "happyfigure.edit.run.v1"
+    record["status"] = status
+    path = out_dir / "run.json"
+    write_json(path, record)
+    stale = out_dir / "run_status.json"
+    if stale.exists():
+        stale.unlink()
+    stale_manifest = out_dir / "run_manifest.json"
+    if stale_manifest.exists():
+        stale_manifest.unlink()
+    return path
+
+
+def read_run_status_text(out_dir: Path) -> str:
+    record = read_run_record(out_dir)
+    status = record.get("status")
+    if isinstance(status, dict):
+        return json.dumps(status, ensure_ascii=False, indent=2)
+    return "run.json status will be available after status is written."
 
 
 def rel(root: Path, path: Path) -> str:

@@ -45,7 +45,7 @@ REQUIRED_TEXT = {
         "hfe package",
         "candidates.json",
         "candidate_reference.png",
-        "agent_requests/*.json",
+        "model/requests/*.json",
     ],
     "README.md": [
         "hfe run",

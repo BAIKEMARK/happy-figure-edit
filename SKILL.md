@@ -58,7 +58,7 @@ hfe run \
   --agent-mode host
 ```
 
-If `hfe run` reports `awaiting_model_response`, read `agent_requests/reconstruct_draft.json` or `agent_requests/visual_revision.json`, use the referenced prompt and artifacts to write the expected JSON response, then resume:
+If `hfe run` reports `awaiting_model_response`, read `model/requests/reconstruct_draft.json` or `model/requests/visual_revision.json`, use the referenced prompt and artifacts to write the expected JSON response, then resume:
 
 ```bash
 hfe run \
@@ -75,7 +75,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe prepare --image <absolute-image-path> --run-dir outputs/<image-stem>/work
    ```
 
-2. Open the original image with `view_image` and read `evidence.json` for exact canvas size. In host mode, `agent_requests/*.json` is the authoritative model request package; do not rely on a separate reference document path.
+2. Open the original image with `view_image` and read `evidence.json` for exact canvas size. In host mode, `model/requests/*.json` is the authoritative model request package; do not rely on a separate reference document path.
 
 3. Run required SAM3 icon detection:
 
@@ -107,9 +107,9 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe summarize-candidates --run-dir outputs/<image-stem>/work
    ```
 
-   This writes `candidates.json` and `candidate_reference.png` for the fixed model stages. `candidate_summary` is not written as a separate file; it is dynamically generated from `candidates.json` inside `agent_requests/*.json`. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to the embedded `candidate_summary.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
+   This writes `candidates.json` and `candidate_reference.png` for the fixed model stages. `candidate_summary` is not written as a separate file; it is dynamically generated from `candidates.json` inside `model/requests/*.json`. `candidate_reference.png` is the primary visual candidate reference for VLM use; short labels `I###` / `A###` map to the embedded `candidate_summary.reference_label`. Ordinary OCR text stays in JSON to avoid covering the figure; `T###` is only drawn for text-risk conflicts.
 
-7. Write `outputs/<image-stem>/work/expert_response.json` or `outputs/<image-stem>/work/agent_responses/reconstruct_draft.json`.
+7. Write `outputs/<image-stem>/work/expert_response.json` or `outputs/<image-stem>/work/model/responses/reconstruct_draft.json`.
 
    - Keep text, simple shapes, arrows, tables, axes, formulas, and panels editable when they can be faithfully redrawn.
    - Use raster `crop` or `crop_nobg` assets for icons, logos, pictograms, screenshots, dense plots, miniature diagrams, and other high-entropy local units.

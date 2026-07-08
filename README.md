@@ -87,7 +87,7 @@ hfe run \
   --agent-mode host
 ```
 
-默认会创建 `outputs/<image-stem>/work` 和 `outputs/<image-stem>/delivery`。`host` 模式会写入 `work/agent_requests/reconstruct_draft.json` 并等待 Codex/Claude Code 这类宿主模型按 `prompts/reconstruct_draft.md` 写回 `work/expert_response.json` 或 `work/agent_responses/reconstruct_draft.json`。之后用 `hfe run --project-dir outputs/<image-stem> --resume --agent-mode host` 继续 `apply`、必要修正和 `package`。
+默认会创建 `outputs/<image-stem>/work` 和 `outputs/<image-stem>/delivery`。`host` 模式会写入 `work/model/requests/reconstruct_draft.json` 并等待 Codex/Claude Code 这类宿主模型按 `prompts/reconstruct_draft.md` 写回 `work/expert_response.json` 或 `work/model/responses/reconstruct_draft.json`。之后用 `hfe run --project-dir outputs/<image-stem> --resume --agent-mode host` 继续 `apply`、必要修正和 `package`。
 
 Codex 也可以按 `SKILL.md` 逐步调用 `hfe`:
 
@@ -129,7 +129,7 @@ HFE_AGENT_IMAGE_JPEG_QUALITY=78
 
 `HFE_API_MAX_RETRIES` 建议保持 `0`。HFE 的单次多模态请求可能非常大，HTTP/provider/model/空 SSE/timeout 这类错误可能已经被上游计费，CLI 不会自动重放；只有 DNS/连接启动这类请求大概率没到服务端的网络错误才会按该值重试，并会在终端打印 retry 提示。
 
-`HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES` 控制多大的原图可以直接作为模型输入；超过该大小会先写成 `work/agent_images/*.jpg` 预览图再发给模型。`HFE_AGENT_IMAGE_JPEG_QUALITY` 越低越省请求体积，越高清晰度越好。
+`HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES` 控制多大的原图可以直接作为模型输入；超过该大小会先写成 `work/model/images/*.jpg` 预览图再发给模型。`HFE_AGENT_IMAGE_JPEG_QUALITY` 越低越省请求体积，越高清晰度越好。
 
 然后运行:
 
@@ -146,7 +146,7 @@ hfe run \
 hfe run --image /path/to/input.png --agent-mode api --until summarize-candidates
 ```
 
-这会在 `outputs/<image-stem>/work` 里生成 `run_manifest.json`、`artifacts_index.json`、`candidates.json` 和 `candidate_reference.png`。模型请求会从 `candidates.json` 动态生成嵌入式 candidate summary，并额外记录 `agent_requests/*.json`、`agent_responses/*.json` 和 `api_calls.jsonl`。
+这会在 `outputs/<image-stem>/work` 里生成 `run.json`、`artifacts_index.json`、`candidates.json` 和 `candidate_reference.png`。模型请求会从 `candidates.json` 动态生成嵌入式 candidate summary，并额外记录 `model/requests/*.json`、`model/responses/*.json` 和 `model/api_calls.jsonl`。
 
 准备运行目录:
 
@@ -210,7 +210,7 @@ hfe detect-arrows --run-dir outputs/example/work --prompts arrow,line,connector
 hfe summarize-candidates --run-dir outputs/example/work
 ```
 
-这一步会生成 `candidates.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 `candidates.json` 里，避免遮挡原图。`candidate_summary` 不再作为独立文件落盘，而是在写 `agent_requests/reconstruct_draft.json` 时从 `candidates.json` 动态生成。
+这一步会生成 `candidates.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 `candidates.json` 里，避免遮挡原图。`candidate_summary` 不再作为独立文件落盘，而是在写 `model/requests/reconstruct_draft.json` 时从 `candidates.json` 动态生成。
 
 然后由 agent 根据原图、`candidate_reference.png`、`candidates.json`、请求内嵌 candidate summary 和 `prompts/reconstruct_draft.md` 写:
 
