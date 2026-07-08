@@ -17,6 +17,38 @@ Your task:
 Decide whether the current reconstruction needs revision.
 If revision is needed, output a corrected `expert_response.json` using schema `happyfigure.edit.expert_response.v1`.
 
+Required output shape:
+
+```json
+{
+  "schema": "happyfigure.edit.expert_response.v1",
+  "element_analysis": {
+    "schema": "happyfigure.edit.element_analysis.v1",
+    "source": "visual_revision",
+    "canvas": {"width": "<evidence image width>", "height": "<evidence image height>"},
+    "strategy_summary": "One concise sentence describing the reconstruction strategy.",
+    "elements": [
+      {
+        "box_id": "T001",
+        "source_candidate_ids": ["TXT_001"],
+        "bbox": [10, 20, 120, 32],
+        "kind": "text",
+        "asset_strategy": "svg_self_draw",
+        "text": "Example label",
+        "confidence": "high",
+        "reason": "Readable label redrawn as editable SVG text.",
+        "evidence": ["Referenced OCR candidate TXT_001."]
+      }
+    ],
+    "review": {"status": "none", "notable_adjustments": []}
+  },
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"...\" height=\"...\" viewBox=\"0 0 ... ...\">...</svg>",
+  "notes": []
+}
+```
+
+Do not omit any top-level key. Do not simplify `element_analysis` to only `{ "elements": [...] }`.
+
 Review only meaningful reconstruction problems:
 - missing important labels,
 - wrong text,

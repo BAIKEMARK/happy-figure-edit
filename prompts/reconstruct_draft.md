@@ -5,6 +5,38 @@ Output JSON only. Do not output markdown, comments, prose, or code fences.
 
 The JSON must use schema `happyfigure.edit.expert_response.v1` and must be directly consumable by `hfe apply`.
 
+Required output shape:
+
+```json
+{
+  "schema": "happyfigure.edit.expert_response.v1",
+  "element_analysis": {
+    "schema": "happyfigure.edit.element_analysis.v1",
+    "source": "reconstruct_draft",
+    "canvas": {"width": "<evidence image width>", "height": "<evidence image height>"},
+    "strategy_summary": "One concise sentence describing the reconstruction strategy.",
+    "elements": [
+      {
+        "box_id": "T001",
+        "source_candidate_ids": ["TXT_001"],
+        "bbox": [10, 20, 120, 32],
+        "kind": "text",
+        "asset_strategy": "svg_self_draw",
+        "text": "Example label",
+        "confidence": "high",
+        "reason": "Readable label redrawn as editable SVG text.",
+        "evidence": ["Referenced OCR candidate TXT_001."]
+      }
+    ],
+    "review": {"status": "none", "notable_adjustments": []}
+  },
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"...\" height=\"...\" viewBox=\"0 0 ... ...\">...</svg>",
+  "notes": []
+}
+```
+
+Do not omit any top-level key. Do not simplify `element_analysis` to only `{ "elements": [...] }`.
+
 You are given:
 - the visual input image, which may be the original image or a compressed/downsampled preview described by `visual_input`,
 - `candidate_reference.png`, usually sent as a second image and described by `candidate_reference_visual_input`,
@@ -12,8 +44,7 @@ You are given:
 - SAM icon/logo candidates from `sam3/sam_icon_crops.json`,
 - OCR text candidates from `ocr/text_spans.json`,
 - arrow/line/connector candidates from `arrows/arrow_candidates.json`,
-- `candidate_summary.json`,
-- reconstruction rules from `references/expert_response_contract.md`.
+- `candidate_summary.json`.
 
 Core goal:
 Create one complete `expert_response.json` containing:

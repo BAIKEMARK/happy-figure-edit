@@ -185,6 +185,7 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
             return finish_manifest(run_dir, manifest, "awaiting_model_response", model_result)
         record_stage(run_dir, manifest, "reconstruct_draft", "complete", model_result)
     else:
+        validate_model_response_shape(read_json(response_path), run_dir, "reconstruct_draft")
         record_stage(run_dir, manifest, "reconstruct_draft", "skipped", {"response": rel(run_dir, response_path)})
     if stop_at(options, "reconstruct_draft"):
         return stop_result(run_dir, manifest, "reconstruct_draft")
@@ -286,16 +287,74 @@ def run_model_stage(stage: str, options: RunOptions, run_dir: Path, response_pat
                 "expected_response": rel(run_dir, host_response),
             }
         response = load_model_response(host_response)
-        write_json(response_path, response)
+        write_valid_model_response(stage, response, run_dir, response_path)
         return {"status": "complete", "mode": "host", "stage": stage, "response": rel(run_dir, response_path)}
 
     config = load_agent_config(required_config(options.agent_config))
     response = call_model_provider(config, stage, request_path, run_dir)
-    write_json(response_path, response)
-    response_copy = run_dir / "agent_responses" / f"{stage}.json"
-    response_copy.parent.mkdir(parents=True, exist_ok=True)
-    write_json(response_copy, response)
+    write_valid_model_response(stage, response, run_dir, response_path)
     return {"status": "complete", "mode": "api", "stage": stage, "response": rel(run_dir, response_path)}
+
+
+def write_valid_model_response(stage: str, response: dict[str, Any], run_dir: Path, response_path: Path) -> None:
+    response_copy = run_dir / "agent_responses" / f"{stage}.json"
+    invalid_copy = run_dir / "agent_responses" / f"{stage}.invalid.json"
+    response_copy.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        validate_model_response_shape(response, run_dir, stage)
+    except RuntimeError:
+        write_json(invalid_copy, response)
+        raise
+    if invalid_copy.exists():
+        invalid_copy.unlink()
+    write_json(response_path, response)
+    write_json(response_copy, response)
+
+
+def validate_model_response_shape(response: dict[str, Any], run_dir: Path, stage: str) -> None:
+    errors: list[str] = []
+    if response.get("schema") != "happyfigure.edit.expert_response.v1":
+        errors.append("schema must be happyfigure.edit.expert_response.v1")
+    analysis = response.get("element_analysis")
+    if not isinstance(analysis, dict):
+        errors.append("element_analysis must be an object")
+    else:
+        if analysis.get("schema") != "happyfigure.edit.element_analysis.v1":
+            errors.append("element_analysis.schema must be happyfigure.edit.element_analysis.v1")
+        canvas = analysis.get("canvas")
+        if not isinstance(canvas, dict):
+            errors.append("element_analysis.canvas must be an object")
+        else:
+            width, height = evidence_image_size(run_dir)
+            if width is not None and canvas.get("width") != width:
+                errors.append(f"element_analysis.canvas.width must be {width}")
+            if height is not None and canvas.get("height") != height:
+                errors.append(f"element_analysis.canvas.height must be {height}")
+            if width is None and not isinstance(canvas.get("width"), int):
+                errors.append("element_analysis.canvas.width must be an integer")
+            if height is None and not isinstance(canvas.get("height"), int):
+                errors.append("element_analysis.canvas.height must be an integer")
+        elements = analysis.get("elements")
+        if not isinstance(elements, list) or not elements:
+            errors.append("element_analysis.elements must be a non-empty list")
+        if not isinstance(analysis.get("review"), dict):
+            errors.append("element_analysis.review must be an object")
+        if not isinstance(analysis.get("strategy_summary"), str) or not analysis.get("strategy_summary", "").strip():
+            errors.append("element_analysis.strategy_summary must be a non-empty string")
+    if not isinstance(response.get("svg"), str) or not response.get("svg", "").lstrip().startswith("<svg"):
+        errors.append("svg must be an SVG string starting with <svg")
+    if not isinstance(response.get("notes"), list):
+        errors.append("notes must be a list")
+    if errors:
+        raise RuntimeError(f"Invalid model response for {stage}: " + "; ".join(errors))
+
+
+def evidence_image_size(run_dir: Path) -> tuple[int | None, int | None]:
+    evidence = read_json_if_exists(run_dir / "evidence.json", {})
+    image = evidence.get("image") if isinstance(evidence.get("image"), dict) else {}
+    width = image.get("width") if isinstance(image, dict) else None
+    height = image.get("height") if isinstance(image, dict) else None
+    return (width if isinstance(width, int) else None, height if isinstance(height, int) else None)
 
 
 def required_config(path: Path | None) -> Path:
@@ -588,6 +647,15 @@ def call_openai(
     for image in model_image_paths(request):
         content.append({"type": "input_image", "image_url": image_data_url(image)})
     body: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}]}
+    if bool_setting(stage_config, "strict_response_schema", "HFE_STRICT_RESPONSE_SCHEMA", True):
+        body["text"] = {
+            "format": {
+                "type": "json_schema",
+                "name": "happyfigure_edit_expert_response_v1",
+                "strict": True,
+                "schema": expert_response_json_schema(),
+            }
+        }
     reasoning_effort = str(stage_config.get("model_reasoning_effort") or os.environ.get("HFE_MODEL_REASONING_EFFORT") or "").strip()
     if reasoning_effort and "${" not in reasoning_effort:
         body["reasoning"] = {"effort": reasoning_effort}
@@ -755,6 +823,77 @@ def image_data_url(path: Path) -> str:
     suffix = path.suffix.lower()
     media = "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
     return f"data:{media};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+
+
+def expert_response_json_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["schema", "element_analysis", "svg", "notes"],
+        "properties": {
+            "schema": {"type": "string", "enum": ["happyfigure.edit.expert_response.v1"]},
+            "element_analysis": {
+                "type": "object",
+                "additionalProperties": True,
+                "required": ["schema", "source", "canvas", "strategy_summary", "elements", "review"],
+                "properties": {
+                    "schema": {"type": "string", "enum": ["happyfigure.edit.element_analysis.v1"]},
+                    "source": {"type": "string"},
+                    "canvas": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["width", "height"],
+                        "properties": {
+                            "width": {"type": "integer", "minimum": 1},
+                            "height": {"type": "integer", "minimum": 1},
+                        },
+                    },
+                    "strategy_summary": {"type": "string"},
+                    "elements": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": True,
+                            "required": ["box_id", "bbox", "kind", "asset_strategy", "confidence", "reason", "evidence"],
+                            "properties": {
+                                "box_id": {"type": "string"},
+                                "source_candidate_ids": {"type": "array", "items": {"type": "string"}},
+                                "bbox": {
+                                    "type": "array",
+                                    "minItems": 4,
+                                    "maxItems": 4,
+                                    "items": {"type": "integer"},
+                                },
+                                "kind": {"type": "string"},
+                                "asset_strategy": {"type": "string", "enum": ["svg_self_draw", "crop", "crop_nobg"]},
+                                "text": {"type": "string"},
+                                "confidence": {"anyOf": [{"type": "string"}, {"type": "number"}]},
+                                "reason": {"type": "string"},
+                                "evidence": {
+                                    "anyOf": [
+                                        {"type": "array", "items": {"type": "string"}},
+                                        {"type": "object", "additionalProperties": True},
+                                    ]
+                                },
+                            },
+                        },
+                    },
+                    "review": {
+                        "type": "object",
+                        "additionalProperties": True,
+                        "required": ["status", "notable_adjustments"],
+                        "properties": {
+                            "status": {"type": "string"},
+                            "notable_adjustments": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                },
+            },
+            "svg": {"type": "string"},
+            "notes": {"type": "array", "items": {"type": "string"}},
+        },
+    }
 
 
 def model_image_paths(request: dict[str, Any]) -> list[Path]:
@@ -979,6 +1118,22 @@ def float_setting(config: dict[str, Any], key: str, env_key: str, default: float
         return max(0.0, float(value))
     except (TypeError, ValueError):
         return default
+
+
+def bool_setting(config: dict[str, Any], key: str, env_key: str, default: bool) -> bool:
+    value = config.get(key)
+    if value is None or (isinstance(value, str) and "${" in value):
+        value = os.environ.get(env_key)
+    if value in (None, ""):
+        return default
+    if isinstance(value, bool):
+        return value
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
 
 
 def load_dotenv(path: Path) -> dict[str, str]:

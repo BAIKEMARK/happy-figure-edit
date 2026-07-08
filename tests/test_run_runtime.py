@@ -471,9 +471,69 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
         self.assertIn("ARR_", revision)
         self.assertIn("hfe apply automatically merges", reconstruct)
         self.assertIn("complete replacement", revision)
+        self.assertNotIn("references/expert_response_contract.md", reconstruct)
+        self.assertIn('"schema": "happyfigure.edit.element_analysis.v1"', reconstruct)
+        self.assertIn('"canvas": {"width": "<evidence image width>", "height": "<evidence image height>"}', reconstruct)
+        self.assertIn('"review": {"status": "none", "notable_adjustments": []}', reconstruct)
         self.assertIn("max_rounds: 2", config)
         self.assertIn("HFE_RECONSTRUCT_MODEL", config)
         self.assertIn("HFE_REVISION_MODEL", config)
+
+    def test_api_model_stage_rejects_invalid_expert_response_before_writing(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            response_path = run_dir / "expert_response.json"
+            config = root / "agent.yaml"
+            config.write_text(
+                "\n".join(
+                    [
+                        "provider: openai",
+                        "stages:",
+                        "  reconstruct_draft:",
+                        "    prompt: prompts/reconstruct_draft.md",
+                        "    response_schema: happyfigure.edit.expert_response.v1",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            invalid_response = {
+                "schema": "happyfigure.edit.expert_response.v1",
+                "element_analysis": {"elements": []},
+                "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60"></svg>',
+            }
+
+            original_call = run_runtime.call_model_provider
+
+            def fake_call(config_payload: dict, stage: str, request_path: Path, call_run_dir: Path) -> dict:
+                del config_payload, stage, request_path, call_run_dir
+                return invalid_response
+
+            try:
+                run_runtime.call_model_provider = fake_call  # type: ignore[assignment]
+                with self.assertRaisesRegex(RuntimeError, "element_analysis.schema"):
+                    run_runtime.run_model_stage(
+                        "reconstruct_draft",
+                        run_runtime.RunOptions(
+                            image=None,
+                            run_dir=run_dir,
+                            out_dir=None,
+                            agent_mode="api",
+                            agent_config=config,
+                            resume=True,
+                            until=None,
+                        ),
+                        run_dir,
+                        response_path,
+                    )
+            finally:
+                run_runtime.call_model_provider = original_call  # type: ignore[assignment]
+
+            self.assertFalse(response_path.exists())
+            self.assertTrue((run_dir / "agent_responses" / "reconstruct_draft.invalid.json").is_file())
 
     def test_openai_config_missing_model_env_fails_before_network(self) -> None:
         from happy_figure_edit import run_runtime
@@ -587,6 +647,9 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIsInstance(body, dict)
             self.assertEqual(body["model"], "gpt-5.5")
             self.assertEqual(body["reasoning"], {"effort": "high"})
+            self.assertEqual(body["text"]["format"]["type"], "json_schema")
+            self.assertTrue(body["text"]["format"]["strict"])
+            self.assertEqual(body["text"]["format"]["schema"]["required"], ["schema", "element_analysis", "svg", "notes"])
             message_content = body["input"][0]["content"]
             self.assertEqual(message_content[1]["type"], "input_image")
             self.assertIn("data:image/png;base64,", message_content[1]["image_url"])

@@ -121,7 +121,10 @@ HFE_MODEL_REASONING_EFFORT=high
 HFE_API_TIMEOUT_SECONDS=180
 HFE_API_MAX_RETRIES=2
 HFE_API_RETRY_BACKOFF_SECONDS=2
+HFE_STRICT_RESPONSE_SCHEMA=true
 ```
+
+`HFE_STRICT_RESPONSE_SCHEMA=true` 会在 Responses API 请求里启用 JSON schema 结构化输出，减少模型省略 `element_analysis.schema` / `canvas` / `review` 这类必填字段的概率。如果某个中转站不支持 structured outputs，可临时设为 `false`，CLI 仍会在写入 `expert_response.json` 前做本地 schema 预校验。
 
 然后运行:
 
