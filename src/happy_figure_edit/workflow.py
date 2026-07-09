@@ -1625,10 +1625,10 @@ def write_report(
             input_asset = "assets/attention__nano-banana-pro.png"
     quality_path = data_dir / "quality_report.json"
     status_text = read_run_status_text(data_dir)
-    analysis_text = read_text_if_exists(data_dir / "element_analysis.json", "element_analysis.json not found.")
-    quality_text = read_text_if_exists(quality_path, "quality_report.json not found.")
+    analysis_text = read_text_if_exists(data_dir / "element_analysis.json", "未找到 element_analysis.json。")
+    quality_text = read_text_if_exists(quality_path, "未找到 quality_report.json。")
     quality_summary_text = quality_summary_text_from_path(quality_path)
-    crop_repair_text = read_text_if_exists(data_dir / "crop_repair_report.json", "crop_repair_report.json not found.")
+    crop_repair_text = read_text_if_exists(data_dir / "crop_repair_report.json", "未找到 crop_repair_report.json。")
     top_diff_text = top_component_diff_text(quality_path)
     diff_region_text = actionable_diff_region_text(quality_path)
     details_path = write_report_details(
@@ -1667,19 +1667,19 @@ def write_report_details(
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     sections = [
-        ("Report Dependencies", report_dependencies),
-        ("Top Component Diffs", top_diffs),
-        ("Actionable Diff Regions", actionable_diff_regions),
-        ("Crop Repair", crop_repair),
-        ("Status", status),
-        ("Element Analysis", element_analysis),
-        ("Quality Report", quality_report),
+        ("报告依赖", report_dependencies),
+        ("组件差异 Top", top_diffs),
+        ("可处理差异区域", actionable_diff_regions),
+        ("裁切修复", crop_repair),
+        ("运行状态", status),
+        ("元素分析", element_analysis),
+        ("完整质量报告", quality_report),
     ]
     lines = [
-        "Happy Figure Edit Detailed Diagnostics",
-        f"Input asset: {input_asset}",
+        "Happy Figure Edit 详细诊断",
+        f"输入图片: {input_asset}",
         "",
-        "This file contains machine-oriented diagnostics removed from report.html.",
+        "这个文件包含从 report.html 移出的机器诊断信息，主要用于排查和复现问题。",
     ]
     for title, body in sections:
         lines.extend(["", f"## {title}", body.rstrip() or "(empty)"])
@@ -1703,23 +1703,23 @@ def report_dependency_text(out_dir: Path, input_asset: str) -> str:
     ]
     lines = []
     for ref in required:
-        status = "ok" if (out_dir / ref).exists() else "missing"
+        status = "正常" if (out_dir / ref).exists() else "缺失"
         lines.append(f"{status}: {ref}")
     return "\n".join(lines)
 
 
 def top_component_diff_text(path: Path) -> str:
     if not path.exists():
-        return "quality_report.json not found."
+        return "未找到 quality_report.json。"
     try:
         quality = read_json(path)
     except Exception as exc:
-        return f"Unable to read quality_report.json: {exc}"
+        return f"无法读取 quality_report.json: {exc}"
     rows = quality.get("top_component_diffs")
     if not isinstance(rows, list):
         rows = quality.get("component_pixel_diff")
     if not isinstance(rows, list) or not rows:
-        return "No component pixel diff rows available."
+        return "没有可用的组件像素差异记录。"
     lines = []
     for row in rows[:10]:
         if not isinstance(row, dict):
@@ -1728,23 +1728,23 @@ def top_component_diff_text(path: Path) -> str:
             f"{row.get('box_id', '?')}: {row.get('label', '')} "
             f"mean_abs_diff={row.get('mean_abs_diff', '?')} bbox={row.get('bbox', '?')}"
         )
-    return "\n".join(lines) if lines else "No component pixel diff rows available."
+    return "\n".join(lines) if lines else "没有可用的组件像素差异记录。"
 
 
 def actionable_diff_region_text(path: Path) -> str:
     if not path.exists():
-        return "quality_report.json not found."
+        return "未找到 quality_report.json。"
     try:
         quality = read_json(path)
     except Exception as exc:
-        return f"Unable to read quality_report.json: {exc}"
+        return f"无法读取 quality_report.json: {exc}"
     rows = quality.get("declared_region_review")
     if not isinstance(rows, list) or not rows:
         rows = quality.get("unassigned_diff_regions")
     if not isinstance(rows, list) or not rows:
         rows = quality.get("diff_regions")
     if not isinstance(rows, list) or not rows:
-        return "No actionable diff regions available."
+        return "没有需要优先处理的差异区域。"
     lines = []
     for row in rows[:10]:
         if not isinstance(row, dict):
@@ -1761,19 +1761,19 @@ def actionable_diff_region_text(path: Path) -> str:
             f"area={row.get('area', '?')} mean_abs_diff={row.get('mean_abs_diff', '?')} "
             f"suggestion={row.get('suggestion', '')}{edge_text}{tile_text}"
         )
-    return "\n".join(lines) if lines else "No actionable diff regions available."
+    return "\n".join(lines) if lines else "没有需要优先处理的差异区域。"
 
 
 def asset_review_tiles_html_text(path: Path) -> str:
     if not path.exists():
-        return "<p class=\"missing\">quality_report.json not found.</p>"
+        return "<p class=\"missing\">未找到 quality_report.json。</p>"
     try:
         quality = read_json(path)
     except Exception as exc:
-        return f"<p class=\"missing\">Unable to read quality_report.json: {escape(str(exc))}</p>"
+        return f"<p class=\"missing\">无法读取 quality_report.json: {escape(str(exc))}</p>"
     rows = quality.get("asset_integrity_review")
     if not isinstance(rows, list) or not rows:
-        return "<p class=\"missing\">No suspicious asset crops detected.</p>"
+        return "<p class=\"missing\">未发现可疑 asset 裁切。</p>"
     blocks = []
     for row in rows[:12]:
         if not isinstance(row, dict):
@@ -1785,7 +1785,7 @@ def asset_review_tiles_html_text(path: Path) -> str:
             f'<figure><img src="{escape(tile)}" alt="asset review tile">'
             f"{asset_ai_caption_html(row)}</figure>"
         )
-    return "\n".join(blocks) if blocks else "<p class=\"missing\">No suspicious asset crops detected.</p>"
+    return "\n".join(blocks) if blocks else "<p class=\"missing\">未发现可疑 asset 裁切。</p>"
 
 
 def asset_ai_caption_html(row: dict[str, Any]) -> str:
@@ -1853,45 +1853,63 @@ def ai_result_label(result: str) -> str:
     return labels.get(result, result or "未知")
 
 
+def ai_summary_value_label(value: Any) -> str:
+    text = str(value or "none")
+    labels = {
+        "none": "无",
+        "unknown": "未知",
+        "missing_ai_review": "未运行 AI/VLM 复查",
+        "reviewed": "已复查",
+    }
+    return labels.get(text, text)
+
+
+def ai_summary_policy_label(value: Any) -> str:
+    text = str(value or "")
+    if text == "Only top-10 algorithmic asset candidates are eligible for AI gating in this pass.":
+        return "本轮只对算法筛出的前 10 个 asset 候选做 AI/VLM 复查。"
+    return text or "无"
+
+
 def quality_summary_text_from_path(path: Path) -> str:
     if not path.is_file():
-        return "quality_report.json not found."
+        return "未找到 quality_report.json。"
     try:
         quality = read_json(path)
     except Exception as exc:
-        return f"Unable to read quality_report.json: {exc}"
+        return f"无法读取 quality_report.json: {exc}"
     if not isinstance(quality, dict):
-        return "quality_report.json is not an object."
+        return "quality_report.json 不是 JSON object。"
     return build_quality_summary_text(quality)
 
 
 def build_quality_summary_text(quality: dict[str, Any]) -> str:
     pixel = quality.get("pixel_diff") if isinstance(quality.get("pixel_diff"), dict) else {}
     lines = [
-        "Happy Figure Edit quality summary",
+        "Happy Figure Edit 质量摘要",
         f"pixel_diff.status={pixel.get('status', 'unknown')}",
         f"mean_abs_diff={pixel.get('mean_abs_diff', 'n/a')}",
         "",
-        "Review priority:",
-        "1. Run Asset Review top-10 first and act only on asset_action_required.",
-        "2. Fix incomplete crop/crop_nobg boundaries, over-large crops, and wrong asset strategies.",
-        "3. After asset fixes, inspect rendered.png, diff.png, and global quality signals.",
-        "4. Inspect declared_region_review and unassigned_diff_regions for missing text, glyphs, or unmodeled elements.",
-        "5. Ignore tiny text/icon offsets unless readability or meaning changes.",
+        "复查优先级:",
+        "1. 先看 Asset Review top-10，只处理 asset_action_required 里要求修改的项。",
+        "2. 优先修复 crop/crop_nobg 边界不完整、裁切过大、asset_strategy 错误的问题。",
+        "3. asset 修完后，再检查 rendered.png、diff.png 和全局质量指标。",
+        "4. 检查 declared_region_review 和 unassigned_diff_regions，确认是否漏了文字、符号或未建模元素。",
+        "5. 细小文字/图标偏移只在影响可读性或语义时处理。",
         "",
     ]
     ai_summary = quality.get("asset_ai_review_summary")
     if isinstance(ai_summary, dict) and ai_summary:
         lines.extend(
             [
-                "Asset AI review summary:",
-                f"  source={ai_summary.get('source', 'none')}",
-                f"  status={ai_summary.get('status', 'unknown')}",
-                f"  reviewed_candidate_count={ai_summary.get('reviewed_candidate_count', 0)}",
-                f"  ignored_candidate_count={ai_summary.get('ignored_candidate_count', 0)}",
-                f"  action_required_count={ai_summary.get('action_required_count', 0)}",
-                f"  accepted_count={ai_summary.get('accepted_count', 0)}",
-                f"  policy={ai_summary.get('policy', '')}",
+                "Asset AI 复查摘要:",
+                f"  来源={ai_summary_value_label(ai_summary.get('source', 'none'))}",
+                f"  状态={ai_summary_value_label(ai_summary.get('status', 'unknown'))}",
+                f"  已复查候选数={ai_summary.get('reviewed_candidate_count', 0)}",
+                f"  已忽略候选数={ai_summary.get('ignored_candidate_count', 0)}",
+                f"  需要处理数={ai_summary.get('action_required_count', 0)}",
+                f"  已接受数={ai_summary.get('accepted_count', 0)}",
+                f"  策略={ai_summary_policy_label(ai_summary.get('policy', ''))}",
                 "",
             ]
         )
@@ -1899,13 +1917,13 @@ def build_quality_summary_text(quality: dict[str, Any]) -> str:
     if isinstance(ocr_review, dict) and ocr_review:
         lines.extend(
             [
-                "ocr_text_review:",
-                f"  referenced_span_count={ocr_review.get('referenced_span_count', 0)}",
-                f"  unreferenced_text_candidates={len(ocr_review.get('unreferenced_text_candidates') or [])}",
-                f"  text_mismatches={len(ocr_review.get('text_mismatches') or [])}",
-                f"  crop_coverage_warnings={len(ocr_review.get('crop_coverage_warnings') or [])}",
-                f"  icon_boundary_conflicts={len(ocr_review.get('icon_boundary_conflicts') or [])}",
-                f"  suppressed_from_label_review={ocr_review.get('suppressed_from_label_review_count', 0)}",
+                "OCR 文本复查（ocr_text_review）:",
+                f"  已引用文本候选数={ocr_review.get('referenced_span_count', 0)}",
+                f"  未引用文本候选数={len(ocr_review.get('unreferenced_text_candidates') or [])}",
+                f"  文本不一致数={len(ocr_review.get('text_mismatches') or [])}",
+                f"  裁切覆盖告警数={len(ocr_review.get('crop_coverage_warnings') or [])}",
+                f"  图标边缘文字冲突数={len(ocr_review.get('icon_boundary_conflicts') or [])}",
+                f"  已从标签复查中抑制数={ocr_review.get('suppressed_from_label_review_count', 0)}",
             ]
         )
         for row in (ocr_review.get("text_mismatches") or [])[:ASSET_AI_REVIEW_LIMIT]:
@@ -1922,17 +1940,17 @@ def build_quality_summary_text(quality: dict[str, Any]) -> str:
                 )
         lines.append("")
     sections = [
-        ("asset_integrity_review", quality.get("asset_integrity_review")),
-        ("asset_action_required", quality.get("asset_action_required")),
-        ("asset_accepted", quality.get("asset_accepted")),
-        ("granularity_warnings", quality.get("granularity_warnings")),
-        ("declared_region_review", quality.get("declared_region_review")),
-        ("unassigned_diff_regions", quality.get("unassigned_diff_regions")),
+        ("asset_integrity_review（asset 完整性复查）", quality.get("asset_integrity_review")),
+        ("asset_action_required（需要处理的 asset）", quality.get("asset_action_required")),
+        ("asset_accepted（已接受的 asset）", quality.get("asset_accepted")),
+        ("granularity_warnings（粒度告警）", quality.get("granularity_warnings")),
+        ("declared_region_review（已声明区域复查）", quality.get("declared_region_review")),
+        ("unassigned_diff_regions（未分配差异区域）", quality.get("unassigned_diff_regions")),
     ]
     for title, rows in sections:
         lines.append(f"{title}:")
         if not isinstance(rows, list) or not rows:
-            lines.append("  none")
+            lines.append("  无")
             lines.append("")
             continue
         limit = ASSET_AI_REVIEW_LIMIT

@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>Happy Figure Edit Skill Expert Report</title>
+  <title>Happy Figure Edit 复刻报告</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f6f7f9; color: #111; }
     header { padding: 16px 20px; background: #111; color: white; }
@@ -21,14 +21,14 @@
   </style>
 </head>
 <body>
-  <header><strong>Happy Figure Edit Skill Expert Report</strong></header>
+  <header><strong>Happy Figure Edit 复刻报告</strong></header>
   <main>
-    <section><h2>Original Asset</h2><img src="__INPUT_ASSET__" alt="original"><code class="path">__INPUT_ASSET__</code></section>
-    <section><h2>Element Overlay</h2><img src="report/element_overlay.png" alt="element overlay"><code class="path">report/element_overlay.png</code></section>
-    <section><h2>Rendered Output</h2><img src="report/rendered.png" alt="rendered output"><code class="path">report/rendered.png</code></section>
-    <section><h2>Pixel Diff</h2><img src="report/diff.png" alt="pixel diff"><code class="path">report/diff.png</code></section>
-    <section><h2>Quality Summary</h2><pre><code>__QUALITY_SUMMARY__</code></pre></section>
-    <section><h2>Detailed Diagnostics</h2><div class="details">Machine-readable diagnostics were moved out of this visual report. Open <a href="report/report_details.txt">report/report_details.txt</a> for dependency checks, diff regions, crop repair notes, run status, element analysis, and the full quality report.</div></section>
+    <section><h2>原始图片</h2><img src="__INPUT_ASSET__" alt="原始图片"><code class="path">__INPUT_ASSET__</code></section>
+    <section><h2>元素标注图</h2><img src="report/element_overlay.png" alt="元素标注图"><code class="path">report/element_overlay.png</code></section>
+    <section><h2>复刻渲染图</h2><img src="report/rendered.png" alt="复刻渲染图"><code class="path">report/rendered.png</code></section>
+    <section><h2>像素差异图</h2><img src="report/diff.png" alt="像素差异图"><code class="path">report/diff.png</code></section>
+    <section><h2>质量摘要</h2><pre><code>__QUALITY_SUMMARY__</code></pre></section>
+    <section><h2>详细诊断</h2><div class="details">机器可读的详细诊断已从可视化报告中移出。需要排查依赖、差异区域、裁切修复记录、运行状态、元素分析和完整质量报告时，请打开 <a href="report/report_details.txt">report/report_details.txt</a>。</div></section>
   </main>
 </body>
 </html>
