@@ -91,6 +91,7 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertFalse((run_dir / "candidate_summary.json").exists())
             self.assertTrue((run_dir / "candidate_reference.png").is_file())
             self.assertIsInstance(request.get("candidate_reference_visual_input"), dict)
+            self.assertEqual(request.get("extra_visual_inputs"), {})
             self.assertFalse((run_dir / "expert_response.json").exists())
             run_record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
             manifest = run_record["manifest"]
@@ -132,6 +133,9 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertEqual(summary["arrow_candidates"][0]["reference_label"], "A001")
             self.assertEqual(request["artifacts"]["candidate_reference"], "candidate_reference.png")
             self.assertIsInstance(request.get("candidate_reference_visual_input"), dict)
+            self.assertEqual(request["artifacts"]["arrow_contact_sheet"], "arrows/arrow_contact_sheet.png")
+            self.assertIsInstance(request["extra_visual_inputs"].get("arrow_contact_sheet"), dict)
+            self.assertEqual(len(run_runtime.model_image_paths(request)), 3)
             request_text = json.dumps(request, ensure_ascii=False)
             self.assertIn("SAM_ICON_001", request_text)
             self.assertIn("TXT_001", request_text)
@@ -163,10 +167,108 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             request = json.loads((run_dir / "model" / "requests" / "reconstruct_draft.json").read_text(encoding="utf-8"))
             contract = request["runtime_contract"]
             self.assertTrue(contract["sam_icon_crops_auto_merged_by_apply"])
-            self.assertTrue(contract["arrow_candidates_auto_merged_as_masked_assets_by_apply"])
+            self.assertTrue(contract["arrow_candidates_require_model_svg_or_mask_fallback"])
             self.assertIn("Do not enumerate unchanged SAM_ICON", contract["model_output_scope"])
-            self.assertIn("auto-merges ARR arrow candidates as locked mask-backed crop_nobg assets", contract["model_output_scope"])
+            self.assertIn("Reconstruct every visible arrow as model-authored SVG geometry", contract["model_output_scope"])
             self.assertIn("hfe apply inserts raster image references", contract["svg_asset_handling"])
+
+    def test_arrow_contact_sheet_uses_masked_source_crop_and_candidate_label(self) -> None:
+        from happy_figure_edit import candidate_reference
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            source = Image.new("RGB", (100, 60), "white")
+            for x in range(20, 80):
+                source.putpixel((x, 30), (30, 90, 160))
+            source.save(image)
+            run_dir = root / "run"
+            mask_dir = run_dir / "arrows" / "clean_masks"
+            mask_dir.mkdir(parents=True)
+            mask = Image.new("L", (100, 60), 0)
+            for x in range(20, 80):
+                mask.putpixel((x, 30), 255)
+            mask.save(mask_dir / "ARR_001.png")
+            write_json(
+                run_dir / "candidates.json",
+                {
+                    "schema": "happyfigure.edit.candidates.v1",
+                    "arrow_candidates": [
+                        {
+                            "arrow_id": "ARR_001",
+                            "reference_label": "A001",
+                            "bbox": [18, 24, 64, 14],
+                            "clean_mask_path": "arrows/clean_masks/ARR_001.png",
+                        }
+                    ],
+                },
+            )
+
+            path = candidate_reference.write_arrow_contact_sheet(image, run_dir)
+
+            self.assertIsNotNone(path)
+            self.assertTrue(path and path.is_file())
+            with Image.open(path) as sheet:
+                self.assertEqual(sheet.size, candidate_reference.ARROW_CONTACT_TILE_SIZE)
+                self.assertNotEqual(sheet.convert("RGB").getbbox(), None)
+
+    def test_arrow_contact_sheet_is_absent_without_candidates(self) -> None:
+        from happy_figure_edit import candidate_reference
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            write_json(run_dir / "candidates.json", {"schema": "happyfigure.edit.candidates.v1", "arrow_candidates": []})
+
+            self.assertIsNone(candidate_reference.write_arrow_contact_sheet(image, run_dir))
+
+    def test_visual_revision_request_attaches_declared_visual_inputs(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            (run_dir / "arrows").mkdir(parents=True)
+            write_json(
+                run_dir / "evidence.json",
+                {
+                    "schema": "happyfigure.edit.skill_evidence.v1",
+                    "image": {"source": str(image), "width": 80, "height": 60},
+                    "artifacts": {},
+                },
+            )
+            write_json(run_dir / "candidates.json", {"schema": "happyfigure.edit.candidates.v1", "arrow_candidates": []})
+            for rel_path in [
+                "candidate_reference.png",
+                "arrows/arrow_contact_sheet.png",
+                "rendered.png",
+                "diff.png",
+            ]:
+                path = run_dir / rel_path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (80, 60), "white").save(path)
+            write_json(run_dir / "expert_response.json", minimal_expert_response(80, 60))
+            write_json(run_dir / "quality_report.json", {"schema": "happyfigure.edit.quality_report.v1"})
+            options = run_runtime.RunOptions(
+                image=image,
+                run_dir=run_dir,
+                out_dir=root / "delivery",
+                agent_mode="host",
+                agent_config=None,
+                resume=True,
+                until=None,
+            )
+
+            request_path = run_runtime.write_agent_request("visual_revision", options, run_dir)
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+
+            self.assertEqual(len(run_runtime.model_image_paths(request)), 5)
+            self.assertEqual(set(request["extra_visual_inputs"]), {"arrow_contact_sheet", "rendered", "diff"})
 
     def test_agent_request_uses_original_visual_input_when_image_is_small(self) -> None:
         from happy_figure_edit import run_runtime
@@ -506,7 +608,8 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
         self.assertIn("Do not enumerate unchanged SAM_ICON", reconstruct)
         self.assertIn("ARR_", reconstruct)
         self.assertIn("arrow candidates", reconstruct)
-        self.assertIn("mask-backed `crop_nobg`", reconstruct)
+        self.assertIn("mask-backed `crop_nobg` is fallback only", reconstruct)
+        self.assertIn("arrow_contact_sheet.png", reconstruct)
         self.assertIn("ARR_", revision)
         self.assertIn("hfe apply automatically merges", reconstruct)
         self.assertIn("complete replacement", revision)
@@ -697,6 +800,43 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             headers = captured["headers"]
             self.assertIsInstance(headers, dict)
             self.assertEqual(headers["Authorization"], "Bearer sk-test")
+
+    def test_openai_request_exposes_provider_token_usage(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = root / "request.json"
+            write_json(
+                request,
+                {"schema": "happyfigure.edit.agent_request.v1", "stage": "reconstruct_draft", "prompt": "JSON", "artifacts": {}},
+            )
+
+            def fake_http(url: str, body: dict, headers: dict) -> dict:
+                del url, body, headers
+                return {
+                    "output_text": json.dumps(minimal_expert_response(80, 60)),
+                    "usage": {
+                        "input_tokens": 1200,
+                        "output_tokens": 400,
+                        "total_tokens": 1600,
+                        "output_tokens_details": {"reasoning_tokens": 125},
+                    },
+                }
+
+            usage: dict[str, int] = {}
+            run_runtime.call_openai(
+                {"model": "gpt-5.5", "strict_response_schema": False},
+                request,
+                http_post_json=fake_http,
+                api_key="sk-test",
+                usage_out=usage,
+            )
+
+            self.assertEqual(
+                usage,
+                {"input_tokens": 1200, "output_tokens": 400, "reasoning_tokens": 125, "total_tokens": 1600},
+            )
 
     def test_openai_request_falls_back_without_strict_schema_for_incompatible_streams(self) -> None:
         from happy_figure_edit import run_runtime

@@ -7,6 +7,7 @@ You are given:
 - original image,
 - current rendered image,
 - diff image,
+- `candidate_reference.png` and `arrows/arrow_contact_sheet.png` when arrow candidates exist,
 - request-embedded `quality_summary` generated from `quality_report.json`,
 - `quality_report.json`,
 - current `expert_response.json`,
@@ -75,8 +76,10 @@ Revision rules:
 - Do not convert complex icons or logos into hand-drawn SVG.
 - If a crop includes external label text, split the label into SVG text and tighten the crop bbox.
 - If OCR text is inside an icon/logo, normally leave it inside the crop.
-- If an arrow/connector is missing or badly hand-drawn and a matching `ARR_###` candidate exists, prefer the baseline masked asset path: cite/suppress/replace the candidate rather than writing a custom SVG path.
-- `hfe apply` auto-merges ARR candidates as locked mask-backed `crop_nobg` arrow assets. Prefer fixing wrong/missing ARR coverage or obvious false positives over rewriting complex arrow SVG by hand. Vector `<line>` / `<polyline>` output is only a specific fallback for simple arrows when a human explicitly asks for it.
+- Reconstruct arrows and connectors as clean SVG geometry. Use the arrow contact sheet for local appearance and the original image for absolute position and missed arrows.
+- Every detected arrow must keep a matching analysis row (`kind: "arrow"`, `asset_strategy: "svg_self_draw"`, `source_candidate_ids: ["ARR_###"]`) and one SVG logical element/group carrying the same `data-arrow-candidate-id` and `data-box-id`.
+- If either side of that mapping is missing, `hfe apply` uses the candidate's mask-backed PNG fallback. Fix incomplete mappings and visibly wrong vector geometry before accepting a fallback.
+- Give arrows that have no ARR candidate stable `AI_ARROW_###` box ids with `source_candidate_ids: []`.
 
 Output requirements:
 - Output a complete replacement `expert_response.json`, not a patch.

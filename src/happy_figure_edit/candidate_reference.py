@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,10 @@ LEGACY_OVERLAYS = [
     "arrows/arrow_overlay.png",
     "arrows/clean_mask_overlay.png",
 ]
+
+ARROW_CONTACT_SHEET_REL_PATH = "arrows/arrow_contact_sheet.png"
+ARROW_CONTACT_TILE_SIZE = (192, 128)
+ARROW_CONTACT_COLUMNS = 5
 
 
 def write_candidate_reference(image_path: Path, run_dir: Path) -> Path:
@@ -40,6 +45,99 @@ def write_candidate_reference(image_path: Path, run_dir: Path) -> Path:
     Image.alpha_composite(canvas, layer).save(output_path)
     remove_legacy_overlays(run_dir)
     return output_path
+
+
+def write_arrow_contact_sheet(image_path: Path, run_dir: Path) -> Path | None:
+    """Write one compact, labelled sheet of detected arrow source crops."""
+    image_path = Path(image_path).expanduser().resolve(strict=True)
+    run_dir = Path(run_dir).expanduser().resolve()
+    output_path = run_dir / ARROW_CONTACT_SHEET_REL_PATH
+    payload = read_json_if_exists(run_dir / "candidates.json")
+    candidates = payload.get("arrow_candidates", []) if isinstance(payload.get("arrow_candidates"), list) else []
+    candidates = [row for row in candidates if isinstance(row, dict) and normalize_xywh(row.get("bbox")) is not None]
+    if not candidates:
+        if output_path.is_file():
+            output_path.unlink()
+        return None
+
+    with Image.open(image_path) as opened:
+        source = opened.convert("RGBA")
+    tile_width, tile_height = ARROW_CONTACT_TILE_SIZE
+    columns = min(ARROW_CONTACT_COLUMNS, len(candidates))
+    rows = math.ceil(len(candidates) / columns)
+    sheet = Image.new("RGB", (columns * tile_width, rows * tile_height), "#f8fafc")
+    font = reference_font(sheet.size)
+    draw = ImageDraw.Draw(sheet)
+    for index, candidate in enumerate(candidates, start=1):
+        column = (index - 1) % columns
+        row = (index - 1) // columns
+        tile_xy = (column * tile_width, row * tile_height)
+        draw_arrow_contact_tile(sheet, draw, source, run_dir, candidate, index, tile_xy, font)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(output_path, optimize=True)
+    return output_path
+
+
+def draw_arrow_contact_tile(
+    sheet: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    source: Image.Image,
+    run_dir: Path,
+    candidate: dict[str, Any],
+    index: int,
+    tile_xy: tuple[int, int],
+    font: ImageFont.ImageFont,
+) -> None:
+    tile_width, tile_height = ARROW_CONTACT_TILE_SIZE
+    x0, y0 = tile_xy
+    draw.rectangle(
+        (x0 + 2, y0 + 2, x0 + tile_width - 3, y0 + tile_height - 3),
+        fill="#ffffff",
+        outline="#cbd5e1",
+        width=1,
+    )
+    label = compact_label(str(candidate.get("arrow_id") or ""), "A", index)
+    bbox = normalize_xywh(candidate.get("bbox"))
+    if bbox is None:
+        return
+    x, y, width, height = clamp_bbox(bbox, source.size)
+    if width <= 0 or height <= 0:
+        return
+    crop = source.crop((x, y, x + width, y + height)).convert("RGBA")
+    mask_path = candidate_mask_path(run_dir, candidate)
+    if mask_path is not None:
+        with Image.open(mask_path) as opened:
+            mask = opened.convert("L")
+        if mask.size == source.size:
+            mask = mask.crop((x, y, x + width, y + height))
+        elif mask.size != crop.size:
+            mask = mask.resize(crop.size)
+        crop.putalpha(mask)
+
+    label_height = 25
+    content_width = tile_width - 16
+    content_height = tile_height - label_height - 12
+    scale = min(content_width / max(1, crop.width), content_height / max(1, crop.height), 4.0)
+    preview_size = (max(1, round(crop.width * scale)), max(1, round(crop.height * scale)))
+    preview = crop.resize(preview_size, getattr(getattr(Image, "Resampling", Image), "LANCZOS"))
+    preview_x = x0 + (tile_width - preview.width) // 2
+    preview_y = y0 + label_height + (content_height - preview.height) // 2
+    sheet.paste(preview, (preview_x, preview_y), preview)
+    draw.text((x0 + 8, y0 + 5), label, fill="#9a3412", font=font)
+    size_text = f"{width}x{height}"
+    size_box = draw.textbbox((0, 0), size_text, font=font)
+    draw.text((x0 + tile_width - (size_box[2] - size_box[0]) - 8, y0 + 5), size_text, fill="#64748b", font=font)
+
+
+def clamp_bbox(bbox: list[int], size: tuple[int, int]) -> list[int]:
+    x, y, width, height = bbox
+    image_width, image_height = size
+    left = max(0, min(image_width, x))
+    top = max(0, min(image_height, y))
+    right = max(left, min(image_width, x + width))
+    bottom = max(top, min(image_height, y + height))
+    return [left, top, right - left, bottom - top]
 
 
 def draw_icon_candidates(

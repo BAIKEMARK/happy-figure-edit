@@ -222,12 +222,14 @@ def _detect_arrows(args: argparse.Namespace) -> int:
 def _summarize_candidates(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve(strict=True)
     path = run_runtime.summarize_candidates(run_dir)
-    reference_path = candidate_reference.write_candidate_reference(_segment_image_path(run_dir), run_dir)
+    image_path = _segment_image_path(run_dir)
+    reference_path = candidate_reference.write_candidate_reference(image_path, run_dir)
+    arrow_contact_sheet = candidate_reference.write_arrow_contact_sheet(image_path, run_dir)
+    result = {"status": "ok", "candidates": str(path), "candidate_reference": str(reference_path)}
+    if arrow_contact_sheet is not None:
+        result["arrow_contact_sheet"] = str(arrow_contact_sheet)
     print(
-        json.dumps(
-            {"status": "ok", "candidates": str(path), "candidate_reference": str(reference_path)},
-            ensure_ascii=False,
-        )
+        json.dumps(result, ensure_ascii=False)
     )
     return 0
 

@@ -100,7 +100,7 @@ The manual sequence below remains the debugging path and is also the contract th
    hfe detect-arrows --run-dir outputs/<image-stem>/work
    ```
 
-   This produces arrow candidates and mask artifacts. Default SAM3 prompt threshold is `0.40`. `hfe summarize-candidates` folds candidate metadata into `candidates.json` and keeps only required clean mask assets. The current baseline preserves `ARR_###` candidates as mask-backed `crop_nobg` arrow assets; cite ARR ids only when you need to force, correct, suppress, replace, or explain a candidate instead of hand-drawing recoverable arrow paths.
+   This produces arrow candidates and mask artifacts. Default SAM3 prompt threshold is `0.40`. `hfe summarize-candidates` folds candidate metadata into `candidates.json`, keeps required clean masks, and writes `arrows/arrow_contact_sheet.png`. The reconstruction model should vectorize every detected arrow and every visible missed arrow; masks are fallback only when a detected ARR mapping is incomplete.
 
 6. Summarize deterministic candidates:
 
@@ -119,7 +119,9 @@ The manual sequence below remains the debugging path and is also the contract th
    - Use SVG only for broad structure: text, panels, arrows, connectors, borders, table lines, and simple primitive geometry.
    - Do not redraw recognized SAM3 icon candidates as SVG. If SAM3 missed an icon, add it as `crop` or `crop_nobg`; do not convert missed icons to `svg_self_draw`.
    - Use `source_candidate_ids: ["TXT_###"]` when a text element is based on OCR evidence from `candidates.json`.
-   - Use `source_candidate_ids: ["ARR_###"]` only when an arrow/connector candidate needs explicit intervention. The default path is automatic masked `crop_nobg` asset insertion by `hfe apply`; vector line/polyline output is a fallback, not the baseline.
+   - For every detected arrow, use `kind: "arrow"`, `asset_strategy: "svg_self_draw"`, and `source_candidate_ids: ["ARR_###"]`; put the same ARR id and box id on one logical SVG element/group using `data-arrow-candidate-id` and `data-box-id`.
+   - For arrows visible in the original but absent from candidates, use stable `AI_ARROW_###` box ids with `source_candidate_ids: []`.
+   - `hfe apply` keeps complete model SVG mappings and uses the clean-mask `crop_nobg` asset only when either the analysis reference or SVG data attribute is missing.
    - Follow `prompts/reconstruct_draft.md`: output JSON only, use schema `happyfigure.edit.expert_response.v1`, and do not redraw SAM icons as SVG.
 
 8. Apply and review:

@@ -179,15 +179,20 @@ def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> d
     if stop_at(options, "detect-arrows"):
         return stop_result(run_dir, manifest, "detect-arrows")
 
-    log_progress("summarize-candidates: writing candidates.json and candidate_reference.png")
+    log_progress("summarize-candidates: writing candidates.json, candidate reference, and arrow contact sheet")
     candidates_path = summarize_candidates(run_dir)
-    reference_path = candidate_reference.write_candidate_reference(input_image_path(run_dir), run_dir)
+    source_image_path = input_image_path(run_dir)
+    reference_path = candidate_reference.write_candidate_reference(source_image_path, run_dir)
+    arrow_contact_sheet_path = candidate_reference.write_arrow_contact_sheet(source_image_path, run_dir)
+    summarize_outputs = {"output": rel(run_dir, candidates_path), "candidate_reference": rel(run_dir, reference_path)}
+    if arrow_contact_sheet_path is not None:
+        summarize_outputs["arrow_contact_sheet"] = rel(run_dir, arrow_contact_sheet_path)
     record_stage(
         run_dir,
         manifest,
         "summarize-candidates",
         "complete",
-        {"output": rel(run_dir, candidates_path), "candidate_reference": rel(run_dir, reference_path)},
+        summarize_outputs,
     )
     if stop_at(options, "summarize-candidates"):
         return stop_result(run_dir, manifest, "summarize-candidates")
@@ -413,44 +418,39 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
     prompt_path = resolve_repo_path(stage_config.get("prompt") or f"prompts/{stage}.md")
     prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
     artifacts = agent_artifacts(run_dir, stage)
+    visual_kwargs = {
+        "max_bytes": int_setting(stage_config, "agent_image_max_bytes", "HFE_AGENT_IMAGE_MAX_BYTES", DEFAULT_AGENT_IMAGE_MAX_BYTES),
+        "max_pixels": int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
+        "max_long_edge": int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
+        "min_long_edge": int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
+        "inline_original_max_bytes": int_setting(
+            stage_config,
+            "agent_image_inline_original_max_bytes",
+            "HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES",
+            DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
+        ),
+        "jpeg_quality": int_setting(stage_config, "agent_image_jpeg_quality", "HFE_AGENT_IMAGE_JPEG_QUALITY", DEFAULT_AGENT_IMAGE_JPEG_QUALITY),
+    }
     visual_input = None
     original_image = artifacts.get("original_image")
     if isinstance(original_image, str) and Path(original_image).is_file():
-        visual_input = build_model_visual_input(
-            run_dir,
-            stage,
-            Path(original_image),
-            max_bytes=int_setting(stage_config, "agent_image_max_bytes", "HFE_AGENT_IMAGE_MAX_BYTES", DEFAULT_AGENT_IMAGE_MAX_BYTES),
-            max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
-            max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
-            min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
-            inline_original_max_bytes=int_setting(
-                stage_config,
-                "agent_image_inline_original_max_bytes",
-                "HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES",
-                DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
-            ),
-            jpeg_quality=int_setting(stage_config, "agent_image_jpeg_quality", "HFE_AGENT_IMAGE_JPEG_QUALITY", DEFAULT_AGENT_IMAGE_JPEG_QUALITY),
-        )
+        visual_input = build_model_visual_input(run_dir, stage, Path(original_image), **visual_kwargs)
     candidate_reference_visual_input = None
     candidate_reference_path = run_dir / "candidate_reference.png"
     if candidate_reference_path.is_file():
         candidate_reference_visual_input = build_model_visual_input(
-            run_dir,
-            f"{stage}_candidate_reference",
-            candidate_reference_path,
-            max_bytes=int_setting(stage_config, "agent_image_max_bytes", "HFE_AGENT_IMAGE_MAX_BYTES", DEFAULT_AGENT_IMAGE_MAX_BYTES),
-            max_pixels=int_setting(stage_config, "agent_image_max_pixels", "HFE_AGENT_IMAGE_MAX_PIXELS", DEFAULT_AGENT_IMAGE_MAX_PIXELS),
-            max_long_edge=int_setting(stage_config, "agent_image_max_long_edge", "HFE_AGENT_IMAGE_MAX_LONG_EDGE", DEFAULT_AGENT_IMAGE_MAX_LONG_EDGE),
-            min_long_edge=int_setting(stage_config, "agent_image_min_long_edge", "HFE_AGENT_IMAGE_MIN_LONG_EDGE", DEFAULT_AGENT_IMAGE_MIN_LONG_EDGE),
-            inline_original_max_bytes=int_setting(
-                stage_config,
-                "agent_image_inline_original_max_bytes",
-                "HFE_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES",
-                DEFAULT_AGENT_IMAGE_INLINE_ORIGINAL_MAX_BYTES,
-            ),
-            jpeg_quality=int_setting(stage_config, "agent_image_jpeg_quality", "HFE_AGENT_IMAGE_JPEG_QUALITY", DEFAULT_AGENT_IMAGE_JPEG_QUALITY),
+            run_dir, f"{stage}_candidate_reference", candidate_reference_path, **visual_kwargs
         )
+    extra_visual_inputs: dict[str, dict[str, Any]] = {}
+    for artifact_name in ["arrow_contact_sheet", "rendered", "diff"]:
+        artifact_ref_value = artifacts.get(artifact_name)
+        if not isinstance(artifact_ref_value, str):
+            continue
+        artifact_path = run_dir / artifact_ref_value
+        if artifact_path.is_file():
+            extra_visual_inputs[artifact_name] = build_model_visual_input(
+                run_dir, f"{stage}_{artifact_name}", artifact_path, **visual_kwargs
+            )
     payload = {
         "schema": "happyfigure.edit.agent_request.v1",
         "stage": stage,
@@ -463,6 +463,7 @@ def write_agent_request(stage: str, options: RunOptions, run_dir: Path) -> Path:
         "artifacts": artifacts,
         "visual_input": visual_input,
         "candidate_reference_visual_input": candidate_reference_visual_input,
+        "extra_visual_inputs": extra_visual_inputs,
         "embedded_artifacts": embedded_agent_artifacts(run_dir, artifacts),
     }
     path = model_request_path(run_dir, stage)
@@ -603,13 +604,15 @@ def runtime_contract(stage: str) -> dict[str, Any]:
         contract.update(
             {
                 "sam_icon_crops_auto_merged_by_apply": True,
-                "arrow_candidates_auto_merged_as_masked_assets_by_apply": True,
+                "arrow_candidates_require_model_svg_or_mask_fallback": True,
                 "model_output_scope": (
                     "Do not enumerate unchanged SAM_ICON candidates in element_analysis or SVG. "
                     "hfe apply automatically merges candidates.json sam_icons as locked crop_nobg assets. "
-                    "hfe apply also auto-merges ARR arrow candidates as locked mask-backed crop_nobg assets. "
+                    "Reconstruct every visible arrow as model-authored SVG geometry. Detected ARR candidates count as "
+                    "vectorized only when element_analysis and the SVG both carry the same ARR id; otherwise hfe apply "
+                    "falls back to the candidate's locked mask-backed crop_nobg asset. "
                     "Only mention a SAM_ICON id if you need to override a clearly wrong bbox or classification; "
-                    "only mention an ARR id if you need to force, remove, or correct a candidate."
+                    "use ARR ids for every detected arrow and AI_ARROW ids for visually discovered arrows."
                 ),
             }
         )
@@ -621,6 +624,7 @@ def agent_artifacts(run_dir: Path, stage: str) -> dict[str, Any]:
         "evidence": artifact_ref(run_dir, "evidence.json"),
         "candidates": artifact_ref(run_dir, "candidates.json"),
         "candidate_reference": artifact_ref(run_dir, "candidate_reference.png"),
+        "arrow_contact_sheet": artifact_ref(run_dir, candidate_reference.ARROW_CONTACT_SHEET_REL_PATH),
         "original_image": str(input_image_path(run_dir)) if (run_dir / "evidence.json").is_file() else None,
     }
     if stage == "visual_revision":
@@ -670,9 +674,10 @@ def call_model_provider(config: dict[str, Any], stage: str, request_path: Path, 
     stage_config = config.get("stages", {}).get(stage, {}) if isinstance(config.get("stages"), dict) else {}
     started = time.time()
     if provider == "openai":
+        usage: dict[str, Any] = {}
         try:
-            response = call_openai(stage_config, request_path)
-            append_api_call(run_dir, stage, provider, stage_config, request_path, started, "ok")
+            response = call_openai(stage_config, request_path, usage_out=usage)
+            append_api_call(run_dir, stage, provider, stage_config, request_path, started, "ok", usage=usage)
             return response
         except Exception as exc:
             append_api_call(run_dir, stage, provider, stage_config, request_path, started, "error", error=str(exc))
@@ -686,6 +691,7 @@ def call_openai(
     *,
     http_post_json: Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]] | None = None,
     api_key: str | None = None,
+    usage_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model = str(stage_config.get("model") or "").strip()
     if not model or "${" in model:
@@ -758,6 +764,8 @@ def call_openai(
             retry_backoff_seconds=retry_backoff,
         )
     text = extract_response_text(payload)
+    if usage_out is not None and isinstance(payload.get("usage"), dict):
+        usage_out.update(normalize_api_usage(payload["usage"]))
     return json.loads(text)
 
 
@@ -1040,6 +1048,15 @@ def model_image_paths(request: dict[str, Any]) -> list[Path]:
         path = visual_input_image_path(request, key)
         if path is not None and path not in paths:
             paths.append(path)
+    extra_visual_inputs = request.get("extra_visual_inputs")
+    if isinstance(extra_visual_inputs, dict):
+        for key in ["arrow_contact_sheet", "rendered", "diff"]:
+            visual_input = extra_visual_inputs.get(key)
+            if not isinstance(visual_input, dict):
+                continue
+            path = visual_input_image_path({**request, key: visual_input}, key)
+            if path is not None and path not in paths:
+                paths.append(path)
     if paths:
         return paths
     fallback = original_artifact_image_path(request)
@@ -1110,6 +1127,7 @@ def append_api_call(
     started: float,
     status: str,
     error: str | None = None,
+    usage: dict[str, Any] | None = None,
 ) -> None:
     record = {
         "schema": "happyfigure.edit.api_call.v1",
@@ -1122,10 +1140,24 @@ def append_api_call(
     }
     if error:
         record["error"] = error
+    if usage:
+        record["usage"] = usage
     path = model_api_calls_path(run_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def normalize_api_usage(usage: dict[str, Any]) -> dict[str, Any]:
+    output_details = usage.get("output_tokens_details")
+    reasoning_tokens = output_details.get("reasoning_tokens") if isinstance(output_details, dict) else None
+    normalized = {
+        "input_tokens": usage.get("input_tokens"),
+        "output_tokens": usage.get("output_tokens"),
+        "reasoning_tokens": reasoning_tokens,
+        "total_tokens": usage.get("total_tokens"),
+    }
+    return {key: value for key, value in normalized.items() if isinstance(value, int)}
 
 
 def load_model_response(path: Path) -> dict[str, Any]:
@@ -1213,7 +1245,7 @@ def build_candidates_payload(run_dir: Path) -> dict[str, Any]:
         "notes": [
             "OCR spans are evidence, not automatic SVG text.",
             "SAM icon candidates remain crop_nobg image assets by default.",
-            "Arrow candidates use a mask-backed crop_nobg baseline; vector geometry is diagnostic/fallback evidence.",
+            "Arrow candidates should be reconstructed as model-authored SVG; mask-backed crop_nobg is fallback only.",
         ],
     }
 

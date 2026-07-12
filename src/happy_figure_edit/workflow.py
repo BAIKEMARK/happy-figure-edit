@@ -450,19 +450,20 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
         raise ValueError("expert response must contain element_analysis object")
     response["element_analysis"] = analysis
     merge_sam3_icon_crops(out_dir, response, analysis)
-    merge_arrow_candidates(out_dir, response, analysis)
-    validate_element_analysis(analysis, width, height)
-    validate_ocr_text_references(out_dir, analysis)
-    validate_arrow_candidate_references(out_dir, analysis)
-    validate_asset_strategy_policy(response, analysis)
     svg = response.get("svg")
     if not isinstance(svg, str) or not svg.strip():
         raise ValueError("expert response must contain non-empty svg string")
     svg = normalize_svg_canvas_root(svg, width, height)
     response["svg"] = svg
+    vectorized_arrow_ids = model_vectorized_arrow_candidate_ids(analysis, svg)
+    validate_model_svg_arrow_references(out_dir, svg)
+    merge_arrow_candidates(out_dir, response, analysis, vectorized_arrow_ids=vectorized_arrow_ids)
+    validate_element_analysis(analysis, width, height)
+    validate_ocr_text_references(out_dir, analysis)
+    validate_arrow_candidate_references(out_dir, analysis)
+    validate_asset_strategy_policy(response, analysis)
     generated_assets_path = materialize_element_assets(out_dir, analysis)
     svg, inserted_asset_refs = ensure_svg_crop_asset_refs(svg, out_dir, analysis)
-    svg, inserted_arrow_refs = ensure_svg_arrow_candidate_refs(svg, out_dir, analysis)
     if inserted_asset_refs:
         response["svg"] = svg
         notes = response.setdefault("notes", [])
@@ -470,11 +471,6 @@ def apply_expert_response(out_dir: Path, response_path: Path) -> Path:
             notes.append(
                 f"Auto-inserted {len(inserted_asset_refs)} missing crop asset image reference(s)."
             )
-    if inserted_arrow_refs:
-        response["svg"] = svg
-        notes = response.setdefault("notes", [])
-        if isinstance(notes, list):
-            notes.append(f"Auto-inserted {len(inserted_arrow_refs)} arrow candidate SVG element(s).")
     validate_svg(svg, out_dir, width, height)
 
     analysis_path = out_dir / "element_analysis.json"
@@ -720,71 +716,97 @@ def read_sam3_icon_text_risks(out_dir: Path) -> dict[str, dict[str, Any]]:
     return risks
 
 
-def merge_arrow_candidates(out_dir: Path, response: dict[str, Any], analysis: dict[str, Any]) -> int:
+def merge_arrow_candidates(
+    out_dir: Path,
+    response: dict[str, Any],
+    analysis: dict[str, Any],
+    *,
+    vectorized_arrow_ids: set[str] | None = None,
+) -> int:
     candidates = read_arrow_candidates(out_dir)
     if not candidates:
         return 0
     elements = analysis.get("elements")
     if not isinstance(elements, list):
         raise ValueError("element_analysis.elements must be a list before arrow candidate merge")
-    existing_source_ids = {
-        source_id
-        for element in elements
-        if isinstance(element, dict)
-        for source_ids in [element.get("source_candidate_ids")]
-        if isinstance(source_ids, list)
-        for source_id in source_ids
-        if isinstance(source_id, str)
-    }
+    vectorized_arrow_ids = vectorized_arrow_ids or set()
+    existing_arrow_elements: dict[str, dict[str, Any]] = {}
+    for element in elements:
+        if not isinstance(element, dict) or str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
+            continue
+        source_ids = element.get("source_candidate_ids")
+        if not isinstance(source_ids, list):
+            continue
+        for source_id in source_ids:
+            if isinstance(source_id, str) and source_id.startswith("ARR_"):
+                existing_arrow_elements.setdefault(source_id, element)
     existing_box_ids = {
         element.get("box_id")
         for element in elements
         if isinstance(element, dict) and isinstance(element.get("box_id"), str)
     }
-    existing_arrow_bboxes = existing_svg_arrow_bboxes(elements)
     draw_plan: list[dict[str, Any]] = []
     merged = 0
     for arrow_id, candidate in sorted(candidates.items()):
-        if arrow_id in existing_source_ids:
-            draw_plan.append(arrow_draw_plan_row(candidate, status="already_referenced"))
+        if arrow_id in vectorized_arrow_ids:
+            model_element = existing_arrow_elements.get(arrow_id)
+            draw_plan.append(
+                arrow_draw_plan_row(
+                    candidate,
+                    status="model_vectorized",
+                    strategy="svg_self_draw",
+                    box_id=str(model_element.get("box_id") or "") if model_element else None,
+                )
+            )
             continue
         bbox = candidate.get("bbox")
         if not valid_bbox_xywh(bbox):
             draw_plan.append(arrow_draw_plan_row(candidate, status="skipped", reason="invalid_bbox"))
             continue
-        if overlaps_existing_svg_arrow(bbox, existing_arrow_bboxes):
-            draw_plan.append(arrow_draw_plan_row(candidate, status="already_covered", reason="overlaps_existing_svg_arrow"))
-            continue
-        box_id = auto_arrow_box_id(arrow_id, existing_box_ids)
+        model_element = existing_arrow_elements.get(arrow_id)
+        box_id = str(model_element.get("box_id") or "").strip() if model_element else ""
+        if not box_id:
+            box_id = auto_arrow_box_id(arrow_id, existing_box_ids)
         strategy = arrow_candidate_asset_strategy(candidate)
-        elements.append(
-            {
-                "box_id": box_id,
-                "source_candidate_ids": [arrow_id],
-                "bbox": bbox,
-                "kind": "arrow",
-                "asset_strategy": strategy,
-                "confidence": "medium",
-                "source": "arrow_candidate",
-                "locked_by": "arrow_candidate",
-                "review_policy": "auto_merge_sam3_arrow_candidate",
-                "reason": arrow_candidate_merge_reason(candidate, strategy),
-                "evidence": [arrow_id],
-                "score": candidate.get("score"),
-                "candidate_confidence": candidate.get("confidence"),
-            }
-        )
-        existing_source_ids.add(arrow_id)
+        fallback_element = {
+            "box_id": box_id,
+            "source_candidate_ids": [arrow_id],
+            "bbox": bbox,
+            "kind": "arrow",
+            "asset_strategy": strategy,
+            "text": None,
+            "confidence": "medium",
+            "source": "arrow_candidate_fallback",
+            "locked_by": "arrow_candidate",
+            "review_policy": "fallback_to_mask_when_model_svg_is_missing",
+            "reason": arrow_candidate_merge_reason(candidate, strategy),
+            "evidence": [arrow_id],
+            "score": candidate.get("score"),
+            "candidate_confidence": candidate.get("confidence"),
+        }
+        if model_element is not None:
+            model_element.clear()
+            model_element.update(fallback_element)
+            reason = "model_reference_missing_matching_svg_geometry"
+        else:
+            elements.append(fallback_element)
+            reason = "model_did_not_vectorize_candidate"
         existing_box_ids.add(box_id)
-        if strategy == "svg_self_draw":
-            existing_arrow_bboxes.append(bbox)
-        draw_plan.append(arrow_draw_plan_row(candidate, status="auto_merged", strategy=strategy, box_id=box_id))
+        draw_plan.append(
+            arrow_draw_plan_row(
+                candidate,
+                status="fallback_mask",
+                strategy=strategy,
+                box_id=box_id,
+                reason=reason,
+            )
+        )
         merged += 1
     write_arrow_draw_plan(out_dir, draw_plan)
     if merged:
         notes = response.setdefault("notes", [])
         if isinstance(notes, list):
-            notes.append(f"Auto-merged {merged} SAM3 arrow candidate(s) from candidates.json.")
+            notes.append(f"Fell back to mask assets for {merged} arrow candidate(s) not covered by model SVG geometry.")
     return merged
 
 
@@ -792,17 +814,8 @@ def arrow_candidate_asset_strategy(candidate: dict[str, Any]) -> str:
     return "crop_nobg"
 
 
-def arrow_candidate_has_svg_geometry(candidate: dict[str, Any]) -> bool:
-    if candidate.get("vectorization_status") != "ok":
-        return False
-    polyline = candidate.get("polyline")
-    if not isinstance(polyline, list) or len(polyline) < 2:
-        return False
-    return all(isinstance(point, list) and len(point) == 2 for point in polyline)
-
-
 def arrow_candidate_merge_reason(candidate: dict[str, Any], strategy: str) -> str:
-    return "SAM3 detected arrow/line/connector; HFE preserves the original arrow trajectory as a masked crop asset."
+    return "Model SVG did not provide a complete ARR mapping; HFE preserves this candidate as a masked crop fallback."
 
 
 def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
@@ -813,11 +826,78 @@ def write_arrow_draw_plan(out_dir: Path, rows: list[dict[str, Any]]) -> Path:
         {
             "schema": "happyfigure.edit.arrow_draw_plan.v1",
             "source": "candidates.json",
-            "policy": "draw_every_sam3_arrow_candidate; preserve original arrow trajectory with SAM-mask-backed crop_nobg assets",
+            "policy": "prefer model-authored SVG with exact ARR mapping; use SAM-mask-backed crop_nobg only as fallback",
             "candidates": rows,
         },
     )
     return path
+
+
+def model_vectorized_arrow_candidate_ids(analysis: dict[str, Any], svg: str) -> set[str]:
+    analysis_box_ids: dict[str, str] = {}
+    elements = analysis.get("elements")
+    if isinstance(elements, list):
+        for element in elements:
+            if not isinstance(element, dict):
+                continue
+            if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
+                continue
+            if element.get("asset_strategy") != "svg_self_draw":
+                continue
+            source_ids = element.get("source_candidate_ids")
+            box_id = element.get("box_id")
+            if isinstance(source_ids, list):
+                for source_id in source_ids:
+                    if isinstance(source_id, str) and source_id.startswith("ARR_") and isinstance(box_id, str):
+                        analysis_box_ids[source_id] = box_id
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return set()
+    svg_box_ids = {
+        source_id: str(element.attrib.get("data-box-id") or "")
+        for element in root.iter()
+        for source_id in [element.attrib.get("data-arrow-candidate-id")]
+        if isinstance(source_id, str) and source_id.startswith("ARR_")
+    }
+    return {
+        arrow_id
+        for arrow_id, box_id in analysis_box_ids.items()
+        if box_id and svg_box_ids.get(arrow_id) == box_id
+    }
+
+
+def validate_model_svg_arrow_references(out_dir: Path, svg: str) -> None:
+    candidates = read_arrow_candidates(out_dir)
+    root = ET.fromstring(svg)
+    referenced: list[str] = []
+    allowed_arrow_tags = {"g", "line", "polyline", "path", "polygon", "ellipse", "circle"}
+    for element in root.iter():
+        arrow_id = element.attrib.get("data-arrow-candidate-id")
+        if not arrow_id:
+            continue
+        if not isinstance(arrow_id, str) or not arrow_id.startswith("ARR_"):
+            raise ValueError(f"Invalid SVG data-arrow-candidate-id: {arrow_id!r}")
+        if not element.attrib.get("data-box-id"):
+            raise ValueError(f"SVG arrow candidate {arrow_id} must include data-box-id")
+        invalid_tags = sorted(
+            {
+                local_name(descendant.tag)
+                for descendant in element.iter()
+                if local_name(descendant.tag) not in allowed_arrow_tags
+            }
+        )
+        if invalid_tags:
+            raise ValueError(
+                f"SVG arrow candidate {arrow_id} contains unsupported element(s): {', '.join(invalid_tags)}"
+            )
+        referenced.append(arrow_id)
+    unknown = sorted(set(referenced) - set(candidates))
+    if unknown:
+        raise ValueError(f"Unknown SVG arrow candidate reference(s): {', '.join(unknown)}")
+    duplicates = sorted({arrow_id for arrow_id in referenced if referenced.count(arrow_id) > 1})
+    if duplicates:
+        raise ValueError(f"SVG arrow candidate id must appear on one logical element/group only: {', '.join(duplicates)}")
 
 
 def arrow_draw_plan_row(
@@ -837,29 +917,6 @@ def arrow_draw_plan_row(
     if reason is not None:
         row["reason"] = reason
     return row
-
-
-def existing_svg_arrow_bboxes(elements: list[Any]) -> list[list[int]]:
-    bboxes: list[list[int]] = []
-    for element in elements:
-        if not isinstance(element, dict):
-            continue
-        if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
-            continue
-        if element.get("asset_strategy") != "svg_self_draw":
-            continue
-        bbox = element.get("bbox")
-        if valid_bbox_xywh(bbox):
-            bboxes.append(bbox)
-    return bboxes
-
-
-def overlaps_existing_svg_arrow(candidate_bbox: list[int], existing_bboxes: list[list[int]]) -> bool:
-    return any(
-        xywh_overlap_ratio(candidate_bbox, existing_bbox) >= 0.65
-        or xywh_overlap_ratio(existing_bbox, candidate_bbox) >= 0.65
-        for existing_bbox in existing_bboxes
-    )
 
 
 def auto_arrow_box_id(arrow_id: str, existing_box_ids: set[Any]) -> str:
@@ -1354,128 +1411,6 @@ def ensure_svg_crop_asset_refs(svg: str, out_dir: Path, analysis: dict[str, Any]
     return updated, inserted_refs
 
 
-def ensure_svg_arrow_candidate_refs(svg: str, out_dir: Path, analysis: dict[str, Any]) -> tuple[str, list[str]]:
-    candidates = read_arrow_candidates(out_dir)
-    if not candidates:
-        return svg, []
-    elements = analysis.get("elements")
-    if not isinstance(elements, list):
-        return svg, []
-    existing_ids = set(re.findall(r'data-arrow-candidate-id=["\']([^"\']+)["\']', svg))
-    insertions: list[str] = []
-    inserted: list[str] = []
-    needs_marker = False
-    for element in elements:
-        if not isinstance(element, dict):
-            continue
-        if str(element.get("kind") or "").lower() not in {"arrow", "line", "connector"}:
-            continue
-        if element.get("asset_strategy") != "svg_self_draw":
-            continue
-        source_ids = element.get("source_candidate_ids")
-        if not isinstance(source_ids, list):
-            continue
-        for source_id in source_ids:
-            if not isinstance(source_id, str) or not source_id.startswith("ARR_") or source_id in existing_ids:
-                continue
-            candidate = candidates.get(source_id)
-            if not candidate:
-                continue
-            arrow_svg = svg_arrow_element_from_candidate(source_id, candidate, str(element.get("box_id") or ""))
-            if arrow_svg:
-                insertions.append(arrow_svg)
-                inserted.append(source_id)
-                existing_ids.add(source_id)
-                if "marker-" in arrow_svg:
-                    needs_marker = True
-    if not insertions:
-        return svg, []
-    closing = re.search(r"</svg\s*>\s*$", svg, flags=re.IGNORECASE)
-    if not closing:
-        raise ValueError("SVG root must contain a closing </svg> tag before arrow candidates can be inserted")
-    defs = arrow_marker_defs() if needs_marker and "id=\"hfe-arrowhead\"" not in svg else ""
-    block = "\n".join([defs, *insertions]) if defs else "\n".join(insertions)
-    updated = svg[: closing.start()] + "\n" + block + "\n" + svg[closing.start() :]
-    return updated, inserted
-
-
-def svg_arrow_element_from_candidate(arrow_id: str, candidate: dict[str, Any], box_id: str) -> str | None:
-    points = arrow_points_from_candidate(candidate)
-    if len(points) < 2:
-        return None
-    stroke = str(candidate.get("stroke") or "#333333")
-    if not re.fullmatch(r"#[0-9a-fA-F]{6}", stroke):
-        stroke = "#333333"
-    stroke_width = candidate.get("stroke_width")
-    try:
-        stroke_width_value = min(6.0, max(1.0, float(stroke_width)))
-    except (TypeError, ValueError):
-        stroke_width_value = 2.0
-    marker_attrs = []
-    if candidate.get("marker_start"):
-        marker_attrs.append('marker-start="url(#hfe-arrowhead)"')
-    if candidate.get("marker_end") or arrow_candidate_defaults_to_marker_end(candidate):
-        marker_attrs.append('marker-end="url(#hfe-arrowhead)"')
-    common = (
-        f'stroke="{svg_attr(stroke)}" stroke-width="{stroke_width_value:.2f}" '
-        'fill="none" stroke-linecap="round" stroke-linejoin="round" '
-        f'data-arrow-candidate-id="{svg_attr(arrow_id)}" '
-        f'data-box-id="{svg_attr(box_id)}"'
-    )
-    marker_text = (" " + " ".join(marker_attrs)) if marker_attrs else ""
-    if len(points) == 2:
-        start, end = points
-        return (
-            f'<line x1="{start[0]}" y1="{start[1]}" x2="{end[0]}" y2="{end[1]}" '
-            f"{common}{marker_text}/>"
-        )
-    point_text = " ".join(f"{x},{y}" for x, y in points)
-    return f'<polyline points="{svg_attr(point_text)}" {common}{marker_text}/>'
-
-
-def arrow_points_from_candidate(candidate: dict[str, Any]) -> list[list[int]]:
-    polyline = candidate.get("polyline")
-    if isinstance(polyline, list) and len(polyline) >= 2:
-        points: list[list[int]] = []
-        for point in polyline:
-            if not isinstance(point, list) or len(point) != 2:
-                return []
-            try:
-                points.append([int(round(float(point[0]))), int(round(float(point[1])))])
-            except (TypeError, ValueError):
-                return []
-        return points
-    bbox = candidate.get("bbox")
-    if not valid_bbox_xywh(bbox):
-        return []
-    x, y, width, height = bbox
-    if width >= height:
-        inset = max(1, min(width // 5, 8))
-        cy = y + height // 2
-        return [[x + inset, cy], [x + width - inset, cy]]
-    inset = max(1, min(height // 5, 8))
-    cx = x + width // 2
-    return [[cx, y + inset], [cx, y + height - inset]]
-
-
-def arrow_candidate_defaults_to_marker_end(candidate: dict[str, Any]) -> bool:
-    prompts = candidate.get("source_prompts")
-    if isinstance(prompts, list):
-        return any(str(prompt).lower() == "arrow" for prompt in prompts)
-    return False
-
-
-def arrow_marker_defs() -> str:
-    return (
-        '<defs>'
-        '<marker id="hfe-arrowhead" markerWidth="18" markerHeight="18" refX="15" refY="9" '
-        'orient="auto-start-reverse" markerUnits="userSpaceOnUse">'
-        '<path d="M 0 2 L 18 9 L 0 16 z" fill="#333333"/>'
-        '</marker>'
-        '</defs>'
-    )
-
-
 def svg_image_hrefs(svg: str) -> set[str]:
     root = ET.fromstring(svg)
     return {
@@ -1516,6 +1451,11 @@ def validate_svg(svg: str, out_dir: Path, width: int, height: int) -> None:
         raise ValueError("SVG viewBox must match evidence image dimensions")
     if root.attrib.get("width") != str(width) or root.attrib.get("height") != str(height):
         raise ValueError("SVG width/height must match evidence image dimensions")
+    element_ids = [element.attrib["id"] for element in root.iter() if element.attrib.get("id")]
+    duplicate_ids = sorted({element_id for element_id in element_ids if element_ids.count(element_id) > 1})
+    if duplicate_ids:
+        raise ValueError(f"SVG element ids must be unique: {', '.join(duplicate_ids)}")
+    known_ids = set(element_ids)
     for element in root.iter():
         for attr_name, attr_value in element.attrib.items():
             if attr_name.endswith("href") and (
@@ -1524,6 +1464,9 @@ def validate_svg(svg: str, out_dir: Path, width: int, height: int) -> None:
                 or attr_value.startswith("file://")
             ):
                 raise ValueError(f"SVG href must not be external or file URL: {attr_value}")
+            for referenced_id in re.findall(r"url\(#([^)]+)\)", attr_value):
+                if referenced_id not in known_ids:
+                    raise ValueError(f"SVG references unknown id: {referenced_id}")
         if local_name(element.tag) == "image":
             href = image_href(element)
             if not href:
@@ -1939,6 +1882,17 @@ def build_quality_summary_text(quality: dict[str, Any]) -> str:
                     f"bbox={row.get('bbox')}"
                 )
         lines.append("")
+    arrow_review = quality.get("arrow_review")
+    if isinstance(arrow_review, dict) and arrow_review:
+        lines.extend(
+            [
+                "箭头复查（arrow_review）:",
+                f"  候选数={arrow_review.get('candidate_count', 0)}",
+                f"  模型矢量化数={arrow_review.get('model_vectorized_count', 0)}",
+                f"  mask 回退数={arrow_review.get('fallback_mask_count', 0)}",
+                "",
+            ]
+        )
     sections = [
         ("asset_integrity_review（asset 完整性复查）", quality.get("asset_integrity_review")),
         ("asset_action_required（需要处理的 asset）", quality.get("asset_action_required")),
@@ -2115,11 +2069,20 @@ def build_arrow_review(out_dir: Path, analysis: dict[str, Any]) -> dict[str, Any
                     "suggestion": "High-confidence arrow candidate was not referenced; verify whether the response missed a connector.",
                 }
             )
+    draw_plan_path = out_dir / "arrows" / "arrow_draw_plan.json"
+    draw_plan = read_json(draw_plan_path) if draw_plan_path.is_file() else {}
+    draw_rows = draw_plan.get("candidates") if isinstance(draw_plan.get("candidates"), list) else []
+    model_vectorized = [row for row in draw_rows if isinstance(row, dict) and row.get("status") == "model_vectorized"]
+    fallback_mask = [row for row in draw_rows if isinstance(row, dict) and row.get("status") == "fallback_mask"]
     return {
         "schema": "happyfigure.edit.arrow_review.v1",
         "source": "candidates.json",
         "candidate_count": len(candidates),
         "referenced_arrow_count": len(referenced),
+        "model_vectorized_count": len(model_vectorized),
+        "fallback_mask_count": len(fallback_mask),
+        "model_vectorized": model_vectorized,
+        "fallback_mask": fallback_mask,
         "unreferenced_high_confidence": unreferenced,
         "failed_vectorization": failed,
     }

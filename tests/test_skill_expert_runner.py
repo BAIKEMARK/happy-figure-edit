@@ -356,6 +356,39 @@ class SkillExpertRunnerTest(unittest.TestCase):
             for required in required_texts:
                 self.assertIn(required, text)
 
+    def test_redrawn_arrow_golden_fixture_is_clean_valid_svg(self) -> None:
+        from happy_figure_edit import workflow
+
+        svg = (ROOT / "tests" / "fixtures" / "redrawn_clean_arrows.svg").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow.validate_svg(svg, Path(tmp), 120, 80)
+
+        self.assertNotIn("<image", svg)
+        self.assertIn("<polyline", svg)
+        self.assertIn("<polygon", svg)
+        self.assertIn("stroke-dasharray", svg)
+
+    def test_arrow_vectorization_requires_matching_analysis_and_svg_box_ids(self) -> None:
+        from happy_figure_edit import workflow
+
+        analysis = {
+            "elements": [
+                {
+                    "box_id": "A001",
+                    "kind": "arrow",
+                    "asset_strategy": "svg_self_draw",
+                    "source_candidate_ids": ["ARR_001"],
+                }
+            ]
+        }
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">'
+            '<g data-arrow-candidate-id="ARR_001" data-box-id="WRONG"><line x1="0" y1="0" x2="10" y2="0"/></g>'
+            "</svg>"
+        )
+
+        self.assertEqual(workflow.model_vectorized_arrow_candidate_ids(analysis, svg), set())
+
     def test_skill_workflow_keeps_runner_commands_constrained(self) -> None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         for required in [
@@ -824,7 +857,15 @@ class SkillExpertRunnerTest(unittest.TestCase):
                                 }
                             ],
                         },
-                        "svg": '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="0" y="0" width="120" height="80" fill="white"/></svg>',
+                        "svg": (
+                            '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">'
+                            '<defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">'
+                            '<path d="M0 0 L8 4 L0 8 Z" fill="#333333"/></marker></defs>'
+                            '<rect x="0" y="0" width="120" height="80" fill="white"/>'
+                            '<g data-arrow-candidate-id="ARR_001" data-box-id="A001">'
+                            '<polyline points="12,32 92,32 102,32" fill="none" stroke="#333333" '
+                            'stroke-width="2.5" marker-end="url(#arrowhead)"/></g></svg>'
+                        ),
                     },
                     ensure_ascii=False,
                 ),
@@ -842,8 +883,11 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertIn('data-arrow-candidate-id="ARR_001"', svg)
             self.assertIn("<polyline", svg)
             self.assertIn("marker-end", svg)
+            self.assertNotIn('href="assets/AUTO_ARR_001.png"', svg)
             quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
             self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
+            self.assertEqual(quality["arrow_review"]["model_vectorized_count"], 1)
+            self.assertEqual(quality["arrow_review"]["fallback_mask_count"], 0)
             self.assertEqual(quality["arrow_review"]["unreferenced_high_confidence"], [])
 
     def test_apply_response_auto_merges_high_quality_arrow_candidate(self) -> None:
@@ -915,7 +959,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(arrow_elements[0]["locked_by"], "arrow_candidate")
             self.assertEqual(arrow_elements[0]["asset_strategy"], "crop_nobg")
             draw_plan = json.loads((out_dir / "arrows" / "arrow_draw_plan.json").read_text(encoding="utf-8"))
-            self.assertEqual(draw_plan["candidates"][0]["status"], "auto_merged")
+            self.assertEqual(draw_plan["candidates"][0]["status"], "fallback_mask")
             self.assertEqual(draw_plan["candidates"][0]["asset_strategy"], "crop_nobg")
             quality = json.loads((out_dir / "quality_report.json").read_text(encoding="utf-8"))
             self.assertEqual(quality["arrow_review"]["referenced_arrow_count"], 1)
@@ -1207,7 +1251,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
             self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
 
-    def test_apply_response_does_not_auto_merge_arrow_candidate_over_existing_arrow_element(self) -> None:
+    def test_apply_response_requires_exact_candidate_mapping_instead_of_bbox_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             image_path = root / "input.png"
@@ -1275,6 +1319,7 @@ class SkillExpertRunnerTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             svg = (out_dir / "output.svg").read_text(encoding="utf-8")
             self.assertNotIn('data-arrow-candidate-id="ARR_001"', svg)
+            self.assertIn('href="assets/AUTO_ARR_001.png"', svg)
 
     def test_apply_response_reports_ocr_text_mismatch_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

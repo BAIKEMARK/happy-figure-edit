@@ -146,7 +146,7 @@ hfe run \
 hfe run --image /path/to/input.png --agent-mode api --until summarize-candidates
 ```
 
-这会在 `outputs/<image-stem>/work` 里生成 `run.json`、`artifacts_index.json`、`candidates.json` 和 `candidate_reference.png`。模型请求会从 `candidates.json` 动态生成嵌入式 candidate summary，并额外记录 `model/requests/*.json`、`model/responses/*.json` 和 `model/api_calls.jsonl`。
+这会在 `outputs/<image-stem>/work` 里生成 `run.json`、`artifacts_index.json`、`candidates.json`、`candidate_reference.png`，有箭头候选时还会生成 `arrows/arrow_contact_sheet.png`。模型请求会从 `candidates.json` 动态生成嵌入式 candidate summary，并额外记录 `model/requests/*.json`、`model/responses/*.json` 和 `model/api_calls.jsonl`；provider 返回 usage 时，API 日志也会记录 input/output/reasoning/total token。
 
 准备运行目录:
 
@@ -202,7 +202,7 @@ hfe detect-arrows --run-dir outputs/example/work --prompts arrow,line,connector
 箭头候选会在 `hfe summarize-candidates` 阶段折叠进 `outputs/example/work/candidates.json`，其中包含 `ARR_###`、bbox、clean mask 路径，以及诊断用 polyline/marker/颜色/线宽估计。
 `outputs/example/work/arrows/clean_masks/*.png` 是保留的必要 mask 资产；raw mask 会在候选折叠后清理。
 
-箭头候选当前采用 mask-backed asset baseline。默认 SAM3 prompt 阈值是 `0.40`。`hfe apply` 会自动合并 `ARR_###` 候选为 locked `crop_nobg` 箭头资产，并插入 `assets/AUTO_ARR_###.png` 图像引用；这样优先保留原图里的箭头长度、轨迹、箭头头部和笔画质感。`polyline` / `marker` 字段只作为诊断和显式 fallback 证据，不是默认渲染路径。agent/VLM 只需要处理漏检、误检、候选取舍或语义说明；只有候选缺失或明显错误时才手画箭头。
+箭头候选当前采用 SVG-first、mask-fallback 策略。默认 SAM3 prompt 阈值是 `0.40`。首轮模型同时查看原图、`candidate_reference.png` 和 `arrows/arrow_contact_sheet.png`，将检测箭头及漏检箭头直接重绘为可编辑 SVG。检测候选只有在 `element_analysis` 和 SVG 的 `data-arrow-candidate-id` 中同时引用相同 `ARR_###` 才算覆盖；否则 `hfe apply` 才插入对应的透明 mask 资产。候选 `polyline` / `marker` 只作为诊断证据，不再由本地代码自动生成箭头 SVG。
 
 汇总 SAM/OCR/箭头候选:
 
@@ -210,9 +210,9 @@ hfe detect-arrows --run-dir outputs/example/work --prompts arrow,line,connector
 hfe summarize-candidates --run-dir outputs/example/work
 ```
 
-这一步会生成 `candidates.json` 和 `candidate_reference.png`。`candidate_reference.png` 是交给 `reconstruct_draft` 模型阶段看的主候选参考图，默认只画结构候选短标签 `I###` / `A###`，只有 OCR 边界冲突这类文字风险才会显示 `T###`；普通 OCR 文本留在 `candidates.json` 里，避免遮挡原图。`candidate_summary` 不再作为独立文件落盘，而是在写 `model/requests/reconstruct_draft.json` 时从 `candidates.json` 动态生成。
+这一步会生成 `candidates.json`、`candidate_reference.png`，有箭头候选时还会生成 `arrows/arrow_contact_sheet.png`。`candidate_reference.png` 在整张原图上标出 `I###` / `A###` 候选位置；箭头拼图则用原图颜色和 clean mask 放大每个 `A###` 局部，帮助模型重建箭头头部、线宽、颜色与虚线样式。普通 OCR 文本留在 `candidates.json` 里，避免遮挡原图。`candidate_summary` 不再作为独立文件落盘，而是在写 `model/requests/reconstruct_draft.json` 时从 `candidates.json` 动态生成。
 
-然后由 agent 根据原图、`candidate_reference.png`、`candidates.json`、请求内嵌 candidate summary 和 `prompts/reconstruct_draft.md` 写:
+然后由 agent 根据原图、`candidate_reference.png`、可选箭头拼图、`candidates.json`、请求内嵌 candidate summary 和 `prompts/reconstruct_draft.md` 写:
 
 ```text
 outputs/example/work/expert_response.json
@@ -244,7 +244,7 @@ hfe apply \
 
 `hfe apply` 不会用 OCR 自动改 SVG。它只会校验 `source_candidate_ids` 里的 `TXT_###` 是否存在，并把 OCR 文本不一致、未引用高置信文本、icon 边界文字冲突、文本被 raster crop 高比例覆盖等问题写进 `quality_report.json`。
 
-`hfe apply` 会校验 `ARR_###` 是否存在。默认情况下，箭头候选会被自动合并为 locked `crop_nobg` arrow 元素，并通过 SAM/clean mask 生成透明 PNG 资产后插入 SVG。显式 `svg_self_draw + ARR_###` 仍保留为兼容/调试 fallback，但不是推荐主线。未覆盖或需复核的候选进入 `quality_report.arrow_review`，不直接失败。
+`hfe apply` 会校验 `ARR_###` 是否存在，并要求检测箭头同时具有 `svg_self_draw + ARR_###` analysis 元素和匹配的 SVG `data-arrow-candidate-id` / `data-box-id`。双重映射完整时保留模型 SVG；映射缺失时将该候选改为 locked `crop_nobg` arrow，使用 SAM/clean mask 生成透明 PNG 回退资产。结果会写入 `arrows/arrow_draw_plan.json` 和 `quality_report.arrow_review`。
 
 对 SAM crop 边缘误带入的外部文本，`hfe apply` 会做一个保守的资产级清理：只处理 `role_hint=icon_boundary_text_conflict` 且匹配当前 `SAM_ICON_###` 的 OCR span，不处理 `inside_icon_or_logo`。清理框按文字长度方向内收 8%、高度方向内收 10%，贴着 crop 外边缘的一侧不收，然后把该局部区域 alpha 设为 0，避免用背景色糊掉文字。具体清理记录写入 `text_cleanup_report.json`。
 

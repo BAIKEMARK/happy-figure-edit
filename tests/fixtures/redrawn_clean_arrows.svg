@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80" fill="none">
+  <defs>
+    <marker id="golden-arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <g id="AI_ARROW_001" data-box-id="AI_ARROW_001">
+    <line x1="8" y1="15" x2="40" y2="15" stroke="#64748b" stroke-width="2" marker-end="url(#golden-arrowhead)"/>
+  </g>
+  <g id="AI_ARROW_002" data-box-id="AI_ARROW_002">
+    <polyline points="8,40 28,40 28,28 48,28" stroke="#3b82f6" stroke-width="2" fill="none" marker-end="url(#golden-arrowhead)"/>
+  </g>
+  <g id="AI_ARROW_003" data-box-id="AI_ARROW_003">
+    <polygon points="70,10 91,10 91,6 104,16 91,26 91,22 70,22" fill="#94a3b8"/>
+  </g>
+  <g id="AI_ARROW_004" data-box-id="AI_ARROW_004">
+    <path d="M105 65 C88 75 55 75 38 60" stroke="#7c3aed" stroke-width="2" stroke-dasharray="4 4" fill="none" marker-end="url(#golden-arrowhead)"/>
+    <ellipse cx="68" cy="65" rx="8" ry="6" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4 4"/>
+  </g>
+</svg>
