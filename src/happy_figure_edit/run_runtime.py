@@ -125,6 +125,35 @@ def resolve_project_paths(
 
 
 def run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> dict[str, Any]:
+    """Run the workflow and persist a terminal failure record on exceptions."""
+    try:
+        return _run_workflow(options, hooks=hooks)
+    except Exception as exc:
+        run_dir = options.run_dir.expanduser().resolve()
+        if run_dir.is_dir():
+            manifest = load_manifest(run_dir)
+            stage = failed_stage_name(manifest)
+            details = {
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:2000],
+            }
+            record_stage(run_dir, manifest, stage, "failed", details)
+            result = {
+                "status": "failed",
+                "stage": stage,
+                "error_type": details["error_type"],
+                "error": details["error"],
+                "run_dir": str(run_dir),
+            }
+            finish_manifest(run_dir, manifest, "failed", result)
+            try:
+                write_artifacts_index(run_dir, options.out_dir.expanduser().resolve() if options.out_dir else None)
+            except OSError:
+                pass
+        raise
+
+
+def _run_workflow(options: RunOptions, *, hooks: RuntimeHooks | None = None) -> dict[str, Any]:
     load_dotenv(PROJECT_ROOT / ".env")
     hooks = hooks or DefaultHooks()
     run_dir = options.run_dir.expanduser().resolve()
@@ -254,6 +283,20 @@ def stop_result(run_dir: Path, manifest: dict[str, Any], stage: str) -> dict[str
     result = {"status": "stopped", "until": stage, "run_dir": str(run_dir)}
     write_artifacts_index(run_dir, None)
     return finish_manifest(run_dir, manifest, "stopped", result)
+
+
+def failed_stage_name(manifest: dict[str, Any]) -> str:
+    """Return the next stage after the last recorded stage for failure reporting."""
+    stages = manifest.get("stages")
+    last = stages[-1] if isinstance(stages, list) and stages else {}
+    if isinstance(last, dict) and last.get("status") == "failed" and last.get("name") in RUN_STAGES:
+        return str(last["name"])
+    recorded = last.get("name") if isinstance(last, dict) else None
+    if recorded in RUN_STAGES:
+        index = RUN_STAGES.index(recorded)
+        if index + 1 < len(RUN_STAGES):
+            return RUN_STAGES[index + 1]
+    return RUN_STAGES[0]
 
 
 def run_visual_revision_loop(
@@ -1487,11 +1530,22 @@ def write_artifacts_index(run_dir: Path, out_dir: Path | None) -> Path:
     if out_dir is not None and out_dir.exists():
         for path in sorted(out_dir.rglob("*")):
             if path.is_file():
-                entries.append({"path": str(path), "kind": "delivery", "size_bytes": path.stat().st_size})
+                entries.append(
+                    {
+                        "path": portable_artifact_path(run_dir, path),
+                        "kind": "delivery",
+                        "size_bytes": path.stat().st_size,
+                    }
+                )
     payload = {"schema": "happyfigure.edit.artifacts_index.v1", "run_dir": str(run_dir), "artifacts": entries}
     path = run_dir / "artifacts_index.json"
     write_json(path, payload)
     return path
+
+
+def portable_artifact_path(root: Path, path: Path) -> str:
+    """Represent an artifact without embedding an absolute machine path."""
+    return Path(os.path.relpath(path, root)).as_posix()
 
 
 def artifact_kind(path: Path) -> str:

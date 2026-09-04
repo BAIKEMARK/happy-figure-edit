@@ -67,6 +67,8 @@ hfe run \
   --agent-mode host
 ```
 
+If a workflow stage fails, `hfe run` preserves the failed stage and a truncated error summary in `work/run.json` before re-raising the original error. `work/artifacts_index.json` records delivery files with paths relative to `work`, so the project directory can be moved or copied without rewriting the index.
+
 The manual sequence below remains the debugging path and is also the contract that `hfe run` orchestrates.
 
 1. Prepare the run:

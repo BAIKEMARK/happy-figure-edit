@@ -3000,15 +3000,18 @@ class SkillExpertRunnerTest(unittest.TestCase):
         ]:
             self.assertNotIn(forbidden, skill)
 
-    def test_readme_quick_workflow_uses_sam3_ocr_hint_and_optional_asset_review(self) -> None:
+    def test_readme_is_human_entrypoint_and_skill_is_ai_workflow_contract(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("必须运行 SAM3", readme)
-        self.assertIn("candidates.json", readme)
-        self.assertIn("清理已合并的中间 JSON", readme)
-        self.assertIn("合并并锁定 SAM3 icon 候选", readme)
-        self.assertIn("hfe asset-review` 只作为非 SAM3 crop 的可选调试工具", readme)
-        self.assertIn("SAM3 icon 默认保留", readme)
-        self.assertIn("hfe apply` 会直接失败", readme)
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("三分钟开始", readme)
+        self.assertIn("docs/showcase/docs2kg-reconstructed.png", readme)
+        self.assertIn("docs/showcase/attention-reconstructed.png", readme)
+        self.assertIn("[`SKILL.md`](SKILL.md)", readme)
+        self.assertIn("Run required SAM3 icon detection", skill)
+        self.assertIn("candidates.json", skill)
+        self.assertIn("hfe asset-review", skill)
+        self.assertNotIn("## 手动 CLI 流程", readme)
+        self.assertNotIn("清理已合并的中间 JSON", readme)
         self.assertNotIn("可选:如果当前 `.venv` 已安装 SAM3", readme)
         self.assertNotIn("Asset Review 通过后", readme)
         self.assertNotIn("查看 `rendered.png`、`diff.png`、`quality_report.json`，反复修正", readme)

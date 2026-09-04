@@ -275,11 +275,13 @@ def _print_status(run_dir: Path) -> int:
     run_path = run_dir / "run.json"
     quality_path = run_dir / "quality_report.json"
     run_record = workflow.read_json(run_path) if run_path.is_file() else {}
+    manifest = run_record.get("manifest") if isinstance(run_record, dict) else None
+    run_status = manifest.get("status") if isinstance(manifest, dict) else run_record.get("status")
     payload = {
         "schema": "happyfigure.edit.cli_status.v1",
         "run_dir": str(run_dir),
         "run": run_record,
-        "run_status": run_record.get("status") if isinstance(run_record, dict) else {},
+        "run_status": run_status,
         "quality_summary": workflow.quality_summary_text_from_path(quality_path) if quality_path.is_file() else None,
         "outputs": {
             "output_svg": (run_dir / "output.svg").is_file(),

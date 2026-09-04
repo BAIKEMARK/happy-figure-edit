@@ -466,6 +466,60 @@ class RunRuntimeBehaviorTest(unittest.TestCase):
             self.assertIn("expert_response.json", refs)
             self.assertIn("output.svg", refs)
 
+    def test_workflow_persists_failed_stage_before_reraising(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "input.png"
+            Image.new("RGB", (80, 60), "white").save(image)
+            run_dir = root / "run"
+            hooks = FailingHooks(fail_stage="detect-text")
+
+            with self.assertRaisesRegex(RuntimeError, "fixture detect-text failure"):
+                run_runtime.run_workflow(
+                    run_runtime.RunOptions(
+                        image=image,
+                        run_dir=run_dir,
+                        out_dir=root / "delivery",
+                        agent_mode="host",
+                        agent_config=None,
+                        resume=False,
+                        until=None,
+                    ),
+                    hooks=hooks,
+                )
+
+            record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            manifest = record["manifest"]
+            self.assertEqual(manifest["status"], "failed")
+            failed = manifest["stages"][-1]
+            self.assertEqual(failed["name"], "detect-text")
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["details"]["error_type"], "RuntimeError")
+            self.assertEqual(failed["details"]["error"], "fixture detect-text failure")
+            self.assertEqual(manifest["result"]["stage"], "detect-text")
+            self.assertTrue((run_dir / "artifacts_index.json").is_file())
+
+    def test_artifacts_index_uses_portable_delivery_paths(self) -> None:
+        from happy_figure_edit import run_runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "work"
+            out_dir = root / "delivery"
+            out_dir.mkdir(parents=True)
+            (out_dir / "nested").mkdir()
+            (out_dir / "nested" / "output.pptx").write_bytes(b"pptx")
+
+            index_path = run_runtime.write_artifacts_index(run_dir, out_dir)
+            payload = json.loads(index_path.read_text(encoding="utf-8"))
+            delivery = [item for item in payload["artifacts"] if item["kind"] == "delivery"]
+
+            self.assertEqual(delivery[0]["path"], "../delivery/nested/output.pptx")
+            self.assertFalse(Path(delivery[0]["path"]).is_absolute())
+            self.assertNotIn(str(root), delivery[0]["path"])
+
     def test_until_summarize_candidates_stops_before_model_call(self) -> None:
         from happy_figure_edit import run_runtime
 
@@ -1232,6 +1286,18 @@ class HostFixtureHooks:
         self.calls.append("package")
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "output.pptx").write_bytes(b"host fixture pptx")
+
+
+class FailingHooks(HostFixtureHooks):
+    def __init__(self, *, fail_stage: str) -> None:
+        super().__init__()
+        self.fail_stage = fail_stage
+
+    def detect_text(self, run_dir: Path) -> None:
+        if self.fail_stage == "detect-text":
+            self.calls.append("detect-text")
+            raise RuntimeError("fixture detect-text failure")
+        super().detect_text(run_dir)
 
 
 class RevisionNeededHooks(HostFixtureHooks):

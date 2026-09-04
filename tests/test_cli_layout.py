@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -147,6 +148,28 @@ class CliLayoutTest(unittest.TestCase):
         self.assertNotIn("--run-dir", result.stdout)
         self.assertNotIn("--out-dir", result.stdout)
         self.assertIn("detect-arrows", result.stdout)
+
+    def test_status_reads_runtime_manifest_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "run.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "happyfigure.edit.run.v1",
+                        "manifest": {
+                            "schema": "happyfigure.edit.run_manifest.v1",
+                            "status": "failed",
+                            "stages": [],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = self.run_module_cli("status", "--run-dir", str(run_dir))
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(json.loads(result.stdout)["run_status"], "failed")
 
 
 if __name__ == "__main__":
